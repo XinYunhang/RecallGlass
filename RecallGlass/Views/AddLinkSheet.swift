@@ -8,18 +8,14 @@ struct AddLinkSheet: View {
 
     @State var inputText: String = ""
     @State var selectedFolderID: UUID?
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-
-    var onImported: ((CollectedItem) -> Void)? = nil
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("粘贴抖音 / X / 网页链接或口令", systemImage: "link.badge.plus")
-                            .font(.system(size: 14, weight: .semibold))
+                        Label("粘贴抖音 / X / 小黑盒 / 酷安 / 网页链接", systemImage: "link.badge.plus")
+                            .font(.system(size: 13.5, weight: .semibold))
                         Spacer()
                         Button("粘贴剪贴板") {
                             if let clip = UIPasteboard.general.string {
@@ -67,34 +63,24 @@ struct AddLinkSheet: View {
                     }
                 }
 
-                if let errorMessage {
-                    Text(errorMessage)
-                        .font(.system(size: 13))
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(12)
-                        .background(Color.red.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-
                 Spacer()
 
                 Button {
-                    Task { await startImport() }
+                    ContentImportManager.shared.startSilentImport(
+                        rawText: inputText,
+                        folderID: selectedFolderID,
+                        modelContext: modelContext
+                    )
+                    dismiss()
                 } label: {
-                    HStack(spacing: 8) {
-                        if isLoading {
-                            ProgressView()
-                                .tint(.white)
-                        }
-                        Text(isLoading ? (ContentImportManager.shared.statusMessage.isEmpty ? "正在提取并排版..." : ContentImportManager.shared.statusMessage) : "提取并存入私人收藏夹")
-                            .font(.system(size: 16, weight: .semibold))
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
+                    Text("静默提取并存入私人收藏夹")
+                        .font(.system(size: 16, weight: .semibold))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
                 }
                 .buttonStyle(.borderedProminent)
                 .clipShape(Capsule())
-                .disabled(isLoading || LinkSanitizer.extractURL(from: inputText) == nil)
+                .disabled(LinkSanitizer.extractURL(from: inputText) == nil)
             }
             .padding(18)
             .navigationTitle("新增收藏")
@@ -102,7 +88,6 @@ struct AddLinkSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
-                        .disabled(isLoading)
                 }
             }
             .onAppear {
@@ -113,7 +98,7 @@ struct AddLinkSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .fraction(0.82)])
     }
 
     private func folderPill(title: String, icon: String, id: UUID?) -> some View {
@@ -133,23 +118,5 @@ struct AddLinkSheet: View {
             .background(isSelected ? Color.accentColor : Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
         }
         .buttonStyle(.plain)
-    }
-
-    private func startImport() async {
-        isLoading = true
-        errorMessage = nil
-        defer { isLoading = false }
-
-        do {
-            let item = try await ContentImportManager.shared.importFromRawInput(
-                inputText,
-                folderID: selectedFolderID,
-                modelContext: modelContext
-            )
-            onImported?(item)
-            dismiss()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
     }
 }

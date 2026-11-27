@@ -3,6 +3,7 @@ import AVKit
 
 struct VideoMediaView: View {
     let asset: MediaAsset
+    var showOverlayControls: Bool = true
     var onSaveVideo: ((MediaAsset) -> Void)? = nil
 
     @State private var player: AVPlayer?
@@ -35,7 +36,7 @@ struct VideoMediaView: View {
                 .buttonStyle(.plain)
             }
 
-            if let onSaveVideo {
+            if showOverlayControls, let onSaveVideo {
                 VStack {
                     HStack {
                         if let duration = asset.duration, duration > 0 {
@@ -63,7 +64,7 @@ struct VideoMediaView: View {
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: showOverlayControls ? 16 : 0, style: .continuous))
         .onDisappear {
             player?.pause()
         }

@@ -67,6 +67,7 @@ struct CollectionsDrawerView: View {
                     } label: {
                         Label("新建收藏夹", systemImage: "folder.badge.plus")
                     }
+                    .listRowBackground(Color.primary.opacity(0.05))
                 } header: {
                     Text("私人收藏夹")
                 }
@@ -85,6 +86,8 @@ struct CollectionsDrawerView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
+            .background(.clear)
             .navigationTitle("收藏夹与标签")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -104,7 +107,8 @@ struct CollectionsDrawerView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        // Keep max detent below .large so iOS 26 preserves floating translucent Liquid Glass
+        .presentationDetents([.medium, .fraction(0.86)])
     }
 
     private func filterRow(title: String, icon: String, count: Int, filter: FeedFilter) -> some View {
@@ -126,6 +130,7 @@ struct CollectionsDrawerView: View {
                 }
             }
         }
+        .listRowBackground(Color.primary.opacity(0.05))
     }
 
     private var allTags: [(name: String, count: Int)] {

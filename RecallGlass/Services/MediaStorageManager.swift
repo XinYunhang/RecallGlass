@@ -19,11 +19,32 @@ final class MediaStorageManager {
         self.session = URLSession(configuration: config)
     }
 
-    func archiveMedia(for post: ExtractedPost, itemID: UUID) async -> MediaArchiveResult {
+    func archiveMedia(
+        for post: ExtractedPost,
+        itemID: UUID,
+        onProgress: (@MainActor (Double) -> Void)? = nil
+    ) async -> MediaArchiveResult {
         let itemDir = AppGroupConfig.mediaRootURL.appendingPathComponent(itemID.uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
 
         let referer = refererHeader(for: post.platform)
+
+        // Compute total download steps for accurate silent progress feedback
+        var totalSteps = 0
+        if post.authorAvatarURL != nil { totalSteps += 1 }
+        for asset in post.mediaItems {
+            if asset.remoteImageURL != nil { totalSteps += 1 }
+            if asset.remoteVideoURL != nil { totalSteps += 1 }
+        }
+        if post.bgmURL != nil { totalSteps += 1 }
+        let safeTotal = max(totalSteps, 1)
+        var completedSteps = 0
+
+        func reportStep() async {
+            completedSteps += 1
+            let fraction = min(Double(completedSteps) / Double(safeTotal), 1.0)
+            await onProgress?(fraction)
+        }
 
         // Avatar
         var avatarPath: String?
@@ -36,6 +57,7 @@ final class MediaStorageManager {
                 fallbackExt: "jpg",
                 referer: referer
             )
+            await reportStep()
         }
 
         // Media items
@@ -56,6 +78,7 @@ final class MediaStorageManager {
                 )
                 asset.localImagePath = rel
                 if coverPath == nil { coverPath = rel }
+                await reportStep()
             }
 
             if let vidURL = asset.remoteVideoURL {
@@ -68,6 +91,7 @@ final class MediaStorageManager {
                     referer: referer
                 )
                 asset.localVideoPath = rel
+                await reportStep()
             }
 
             archivedItems[idx] = asset
@@ -95,6 +119,7 @@ final class MediaStorageManager {
                 fallbackExt: "mp3",
                 referer: referer
             )
+            await reportStep()
         }
 
         return MediaArchiveResult(
@@ -131,6 +156,8 @@ final class MediaStorageManager {
         switch platform {
         case .douyin: return "https://www.iesdouyin.com/"
         case .x: return "https://x.com/"
+        case .heybox: return "https://www.xiaoheihe.cn/"
+        case .coolapk: return "https://www.coolapk.com/"
         case .web: return nil
         }
     }
@@ -148,8 +175,10 @@ final class MediaStorageManager {
         let refererCandidates: [String?]
         if referer == "https://www.iesdouyin.com/" {
             refererCandidates = ["https://www.iesdouyin.com/", "https://www.douyin.com/", nil]
+        } else if let referer {
+            refererCandidates = [referer, nil]
         } else {
-            refererCandidates = [referer]
+            refererCandidates = [nil]
         }
 
         var downloaded: (Data, HTTPURLResponse)?

@@ -2,25 +2,51 @@ import SwiftUI
 import WebKit
 
 struct DouyinSessionSheet: View {
+    enum SessionSite: String, CaseIterable, Identifiable {
+        case douyin = "抖音"
+        case heybox = "小黑盒"
+        case coolapk = "酷安"
+
+        var id: String { rawValue }
+
+        var homeURL: URL {
+            switch self {
+            case .douyin: return URL(string: "https://www.douyin.com/")!
+            case .heybox: return URL(string: "https://www.xiaoheihe.cn/app/bbs/home")!
+            case .coolapk: return URL(string: "https://www.coolapk.com/")!
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
+    @State private var selectedSite: SessionSite = .douyin
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
+                Picker("选择平台", selection: $selectedSite) {
+                    ForEach(SessionSite.allCases) { site in
+                        Text(site.rawValue).tag(site)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
                         .foregroundStyle(.cyan)
-                    Text("若遇抖音验证码或需要更完整的实况图动态轨，可在此登录或通过一次验证，Cookie 会自动与解析器共享。")
+                    Text("若遇验证或需要登录后才能查看的帖子，可在此登录一次，Cookie 会自动与各平台解析器共享。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
                 .background(Color(uiColor: .secondarySystemGroupedBackground))
 
-                DouyinLoginWebView(url: URL(string: "https://www.douyin.com/")!)
+                PlatformSessionWebView(url: selectedSite.homeURL)
             }
-            .navigationTitle("抖音网页会话")
+            .navigationTitle("平台网页会话")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -31,7 +57,7 @@ struct DouyinSessionSheet: View {
     }
 }
 
-private struct DouyinLoginWebView: UIViewRepresentable {
+private struct PlatformSessionWebView: UIViewRepresentable {
     let url: URL
 
     func makeUIView(context: Context) -> WKWebView {
@@ -43,5 +69,9 @@ private struct DouyinLoginWebView: UIViewRepresentable {
         return webView
     }
 
-    func updateUIView(_ uiView: WKWebView, context: Context) {}
+    func updateUIView(_ uiView: WKWebView, context: Context) {
+        if uiView.url?.host != url.host {
+            uiView.load(URLRequest(url: url))
+        }
+    }
 }

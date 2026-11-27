@@ -7,6 +7,9 @@ import ImageIO
 /// Auto-plays paired motion video smoothly on appear (muted), and supports native animated WebP/GIF.
 struct LivePhotoMediaView: View {
     let asset: MediaAsset
+    var showOverlayControls: Bool = true
+    var externalPaused: Bool? = nil
+    var externalMuted: Bool? = nil
     var onSaveLivePhoto: ((MediaAsset) -> Void)? = nil
     var onOpenLightbox: (() -> Void)? = nil
 
@@ -20,7 +23,6 @@ struct LivePhotoMediaView: View {
 
     var body: some View {
         ZStack {
-            // Base crisp static photo (or animated WebP/GIF when multi-frame)
             if !animatedFrames.isEmpty {
                 AnimatedImageView(images: animatedFrames, duration: animatedDuration)
                     .aspectRatio(asset.aspectRatio, contentMode: .fit)
@@ -32,7 +34,6 @@ struct LivePhotoMediaView: View {
                 )
             }
 
-            // Borderless motion layer that smoothly fades in over the still image
             if let player {
                 BorderlessPlayerLayerView(player: player)
                     .aspectRatio(asset.aspectRatio, contentMode: .fit)
@@ -41,100 +42,96 @@ struct LivePhotoMediaView: View {
                     .allowsHitTesting(false)
             }
 
-            // Top-left LIVE glass badge + Top-right quick controls
-            VStack {
-                HStack {
-                    Button {
-                        togglePlayback()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: isPlayingLive ? "livephoto.play" : "livephoto")
-                                .font(.system(size: 12, weight: .semibold))
-                                .symbolEffect(.pulse, isActive: isPlayingLive)
-                            Text("LIVE")
-                                .font(.system(size: 11, weight: .bold))
+            if showOverlayControls {
+                VStack {
+                    HStack {
+                        Button {
+                            togglePlayback()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: isPlayingLive ? "livephoto.play" : "livephoto")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .symbolEffect(.pulse, isActive: isPlayingLive)
+                                Text("LIVE")
+                                    .font(.system(size: 11, weight: .bold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Capsule())
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Capsule())
+                        .buttonStyle(.plain)
+
+                        Spacer()
+
+                        HStack(spacing: 6) {
+                            if hasMotionVideo {
+                                Button {
+                                    isMuted.toggle()
+                                    player?.isMuted = isMuted
+                                } label: {
+                                    Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 28, height: 28)
+                                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            if let onSaveLivePhoto {
+                                Button {
+                                    onSaveLivePhoto(asset)
+                                } label: {
+                                    Image(systemName: "square.and.arrow.down")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 28, height: 28)
+                                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
-                    .buttonStyle(.plain)
+                    .padding(10)
 
                     Spacer()
 
-                    HStack(spacing: 6) {
-                        if hasMotionVideo {
-                            Button {
-                                isMuted.toggle()
-                                player?.isMuted = isMuted
-                            } label: {
-                                Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 28, height: 28)
-                                    .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Circle())
-                            }
-                            .buttonStyle(.plain)
+                    if asset.isLikelyLiveMissingMotion && !hasMotionVideo && animatedFrames.isEmpty {
+                        HStack {
+                            Text("缺失动态轨 · 点右上角「··· → 重新提取媒体」尝试补全")
+                                .font(.system(size: 10.5))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
+                            Spacer()
                         }
-
-                        if let onSaveLivePhoto {
-                            Button {
-                                onSaveLivePhoto(asset)
-                            } label: {
-                                Image(systemName: "square.and.arrow.down")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .frame(width: 28, height: 28)
-                                    .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Circle())
-                            }
-                            .buttonStyle(.plain)
-                        }
+                        .padding(10)
                     }
-                }
-                .padding(10)
-
-                Spacer()
-
-                if asset.isLikelyLiveMissingMotion && !hasMotionVideo && animatedFrames.isEmpty {
-                    HStack {
-                        Text("缺失动态轨 · 点右上角「··· → 重新提取媒体」尝试补全")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.92))
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
-                        Spacer()
-                    }
-                    .padding(10)
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: showOverlayControls ? 16 : 0, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {
-            if hasMotionVideo {
+            if let onOpenLightbox {
+                onOpenLightbox()
+            } else if hasMotionVideo {
                 togglePlayback()
-            } else {
-                onOpenLightbox?()
             }
         }
-        .onLongPressGesture(minimumDuration: 0.25, pressing: { pressing in
-            guard hasMotionVideo else { return }
-            if pressing {
-                userPaused = false
-                startLivePlayback()
-            }
-        }, perform: {})
         .task(id: "\(asset.id)|\(asset.localVideoPath ?? "")|\(asset.remoteVideoURL ?? "")") {
+            syncExternalControls()
             loadAnimatedFramesIfApplicable()
             preparePlayerIfNeeded()
-            if hasMotionVideo && !userPaused {
+            if hasMotionVideo && !effectivePaused {
                 startLivePlayback()
             }
         }
         .onAppear {
-            if hasMotionVideo && !userPaused {
+            syncExternalControls()
+            if hasMotionVideo && !effectivePaused {
                 startLivePlayback()
             }
         }
@@ -142,6 +139,24 @@ struct LivePhotoMediaView: View {
             player?.pause()
             isPlayingLive = false
         }
+        .onChange(of: externalPaused) { _, newValue in
+            guard let newValue else { return }
+            userPaused = newValue
+            if newValue {
+                stopLivePlayback()
+            } else if hasMotionVideo {
+                startLivePlayback()
+            }
+        }
+        .onChange(of: externalMuted) { _, newValue in
+            guard let newValue else { return }
+            isMuted = newValue
+            player?.isMuted = newValue
+        }
+    }
+
+    private var effectivePaused: Bool {
+        externalPaused ?? userPaused
     }
 
     private var hasMotionVideo: Bool {
@@ -156,6 +171,16 @@ struct LivePhotoMediaView: View {
             return url
         }
         return nil
+    }
+
+    private func syncExternalControls() {
+        if let externalMuted {
+            isMuted = externalMuted
+            player?.isMuted = externalMuted
+        }
+        if let externalPaused {
+            userPaused = externalPaused
+        }
     }
 
     private func togglePlayback() {
@@ -173,7 +198,7 @@ struct LivePhotoMediaView: View {
         if player == nil {
             preparePlayerIfNeeded()
         }
-        player?.isMuted = isMuted
+        player?.isMuted = externalMuted ?? isMuted
         player?.play()
         isPlayingLive = true
     }
@@ -187,7 +212,7 @@ struct LivePhotoMediaView: View {
         guard player == nil, let url = resolvedMotionURL else { return }
         let item = AVPlayerItem(url: url)
         let queue = AVQueuePlayer()
-        queue.isMuted = isMuted
+        queue.isMuted = externalMuted ?? isMuted
         queue.actionAtItemEnd = .none
         let playerLooper = AVPlayerLooper(player: queue, templateItem: item)
         self.looper = playerLooper

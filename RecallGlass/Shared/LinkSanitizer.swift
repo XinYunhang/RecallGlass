@@ -3,12 +3,16 @@ import Foundation
 enum SourcePlatform: String, Codable, CaseIterable, Hashable {
     case douyin
     case x
+    case heybox
+    case coolapk
     case web
 
     var displayName: String {
         switch self {
         case .douyin: return "抖音"
         case .x: return "X"
+        case .heybox: return "小黑盒"
+        case .coolapk: return "酷安"
         case .web: return "网页"
         }
     }
@@ -17,6 +21,8 @@ enum SourcePlatform: String, Codable, CaseIterable, Hashable {
         switch self {
         case .douyin: return "play.rectangle.on.rectangle"
         case .x: return "bubble.left.and.text.bubble.right"
+        case .heybox: return "gamecontroller.fill"
+        case .coolapk: return "app.badge.fill"
         case .web: return "safari"
         }
     }
@@ -65,6 +71,12 @@ enum LinkSanitizer {
             || host == "t.co" {
             return .x
         }
+        if host.contains("xiaoheihe.cn") || host.contains("heybox.cn") || host.contains("max-c.com") {
+            return .heybox
+        }
+        if host.contains("coolapk.com") {
+            return .coolapk
+        }
         return .web
     }
 
@@ -80,8 +92,42 @@ enum LinkSanitizer {
         return String(str[range])
     }
 
+    static func extractHeyboxLinkID(from url: URL) -> String? {
+        let str = url.absoluteString
+        let patterns = [
+            #"(?:link_id|post_id)=(\d+)"#,
+            #"/bbs/link/(\d+)"#,
+            #"/app/bbs/link/(\d+)"#
+        ]
+        for pat in patterns {
+            if let regex = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: str, range: NSRange(str.startIndex..<str.endIndex, in: str)),
+               match.numberOfRanges >= 2,
+               let range = Range(match.range(at: 1), in: str) {
+                return String(str[range])
+            }
+        }
+        return nil
+    }
+
+    static func extractCoolapkFeedID(from url: URL) -> String? {
+        let str = url.absoluteString
+        let patterns = [
+            #"/feed/(\d+)"#,
+            #"(?:id|feed_id)=(\d+)"#
+        ]
+        for pat in patterns {
+            if let regex = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: str, range: NSRange(str.startIndex..<str.endIndex, in: str)),
+               match.numberOfRanges >= 2,
+               let range = Range(match.range(at: 1), in: str) {
+                return String(str[range])
+            }
+        }
+        return nil
+    }
+
     static func extractHashtags(from text: String) -> [String] {
-        // Handles both `#tag` and Douyin share copy style `# tag`
         let pattern = #"#\s*([^\s#@\n\r.,!?;:，。！？；：]+)"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
         let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
@@ -102,7 +148,6 @@ enum LinkSanitizer {
     static func cleanDouyinCaption(_ raw: String) -> (cleanBody: String, hashtags: [String]) {
         let tags = extractHashtags(from: raw)
         var body = raw
-        // Remove Douyin share boilerplate if user passed full share text directly
         let boilerplatePatterns = [
             #"^\d+\.\d+\s+[^\n]*?:/\s*"#,
             #"复制此链接.*$"#,
@@ -117,7 +162,6 @@ enum LinkSanitizer {
                 )
             }
         }
-        // Strip inline `#tag` tokens from body so they render cleanly as clickable pills below
         if let tagRegex = try? NSRegularExpression(pattern: #"\s*#\s*[^\s#@\n\r.,!?;:，。！？；：]+"#) {
             body = tagRegex.stringByReplacingMatches(
                 in: body,

@@ -22,9 +22,11 @@ struct HomeFeedView: View {
     @State private var navigationPath = NavigationPath()
     @State private var bannerMessage: String?
 
+    private var importManager: ContentImportManager { ContentImportManager.shared }
+
     var body: some View {
         NavigationStack(path: $navigationPath) {
-            ZStack(alignment: .bottomTrailing) {
+            ZStack {
                 LiquidHeaderBackdrop()
 
                 VStack(spacing: 0) {
@@ -38,6 +40,13 @@ struct HomeFeedView: View {
 
                     if isSearchExpanded {
                         inlineSearchBar
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    if !importManager.activeTasks.isEmpty {
+                        silentImportProgressStack
                             .padding(.horizontal, 16)
                             .padding(.bottom, 8)
                             .transition(.move(edge: .top).combined(with: .opacity))
@@ -66,7 +75,6 @@ struct HomeFeedView: View {
                                 .padding(.horizontal, 28)
                         } else {
                             MasonryGrid(items: filteredItems, spacing: 10, heightEstimate: { item in
-                                // Estimate card height for balanced 2-column distribution
                                 let cardWidth: CGFloat = 175
                                 let imageH = cardWidth / item.coverAspectRatio
                                 return imageH + 78
@@ -98,26 +106,37 @@ struct HomeFeedView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.top, 4)
-                            .padding(.bottom, 96)
+                            .padding(.bottom, 116)
                         }
                     }
                     .scrollDismissesKeyboard(.interactively)
                 }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                // Dedicated non-passthrough touch shield so tapping '+' never hits cards underneath
+                ZStack {
+                    Color.black.opacity(0.001)
+                        .frame(width: 72, height: 72)
+                        .contentShape(Circle())
+                        .onTapGesture {
+                            openAddSheet()
+                        }
 
-                // Bottom-right floating Liquid Glass "+" button (matches screenshot)
-                Button {
-                    addSheetPrefill = ""
-                    showAddSheet = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 23, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 56, height: 56)
-                        .glassEffect(.regular.interactive(), in: Circle())
+                    Button {
+                        openAddSheet()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 23, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 56, height: 56)
+                            .contentShape(Circle())
+                            .glassEffect(.regular.interactive(), in: Circle())
+                    }
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
-                .padding(.trailing, 20)
-                .padding(.bottom, 20)
+                .padding(.trailing, 14)
+                .padding(.bottom, 14)
+                .zIndex(100)
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { itemID in
@@ -158,6 +177,11 @@ struct HomeFeedView: View {
         }
     }
 
+    private func openAddSheet() {
+        addSheetPrefill = ""
+        showAddSheet = true
+    }
+
     private var topLiquidBar: some View {
         GlassEffectContainer(spacing: 24) {
             HStack {
@@ -168,6 +192,7 @@ struct HomeFeedView: View {
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.primary)
                         .frame(width: 40, height: 40)
+                        .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -192,7 +217,7 @@ struct HomeFeedView: View {
                     Button {
                         showDouyinSession = true
                     } label: {
-                        Label("抖音网页授权 / 过验证", systemImage: "person.badge.key")
+                        Label("平台网页会话（抖音/小黑盒/酷安）", systemImage: "person.badge.key")
                     }
 
                     Button {
@@ -205,6 +230,7 @@ struct HomeFeedView: View {
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.primary)
                         .frame(width: 40, height: 40)
+                        .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: Circle())
                 }
             }
@@ -284,6 +310,57 @@ struct HomeFeedView: View {
         }
     }
 
+    private var silentImportProgressStack: some View {
+        VStack(spacing: 6) {
+            ForEach(importManager.activeTasks) { task in
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 8) {
+                        PlatformBadge(platform: task.platform)
+
+                        Text(task.stageText)
+                            .font(.system(size: 12.5, weight: .medium))
+                            .lineLimit(1)
+
+                        Spacer()
+
+                        switch task.state {
+                        case .running:
+                            Text("\(Int((task.progress * 100).rounded()))%")
+                                .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                        case .completed:
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(.green)
+                        case .failed:
+                            HStack(spacing: 8) {
+                                Button("重试") {
+                                    importManager.retryTask(id: task.id, modelContext: modelContext)
+                                }
+                                .font(.system(size: 12, weight: .semibold))
+                                Button {
+                                    importManager.dismissTask(id: task.id)
+                                } label: {
+                                    Image(systemName: "xmark")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+
+                    if case .running = task.state {
+                        ProgressView(value: task.progress)
+                            .progressViewStyle(.linear)
+                            .tint(.cyan)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+        }
+    }
+
     private func filterCapsule(
         title: String,
         icon: String? = nil,
@@ -351,10 +428,13 @@ struct HomeFeedView: View {
             }
             Spacer()
             Button("收藏") {
-                addSheetPrefill = rawText
                 detectedClipboardText = nil
                 dismissedClipboardText = rawText
-                showAddSheet = true
+                importManager.startSilentImport(
+                    rawText: rawText,
+                    folderID: currentFolderIDForAdd,
+                    modelContext: modelContext
+                )
             }
             .font(.system(size: 12.5, weight: .semibold))
             .buttonStyle(.borderedProminent)
@@ -384,15 +464,18 @@ struct HomeFeedView: View {
                 .foregroundStyle(.cyan)
             Text("还没有收藏内容")
                 .font(.headline)
-            Text("在抖音或 X 复制分享链接后打开 recall，或点右下角「+」一键提取正文、静图、实况动态图和视频。")
+            Text("支持抖音、X、小黑盒、酷安及网页链接：复制链接后打开 recall 或点右下角「+」即可静默提取并本地归档。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
             Button {
-                addSheetPrefill = UIPasteboard.general.string ?? ""
-                showAddSheet = true
+                if let clip = UIPasteboard.general.string, LinkSanitizer.extractURL(from: clip) != nil {
+                    importManager.startSilentImport(rawText: clip, folderID: currentFolderIDForAdd, modelContext: modelContext)
+                } else {
+                    openAddSheet()
+                }
             } label: {
-                Label("从剪贴板导入第一条", systemImage: "plus.circle.fill")
+                Label("导入第一条收藏", systemImage: "plus.circle.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .padding(.horizontal, 18)
                     .padding(.vertical, 10)
@@ -438,9 +521,9 @@ struct HomeFeedView: View {
     }
 
     private func syncPendingAndClipboard() async {
-        let imported = await ContentImportManager.shared.processPendingShareQueue(modelContext: modelContext)
-        if imported > 0 {
-            showBanner("已自动导入 \(imported) 条系统分享收藏")
+        let queued = await importManager.processPendingShareQueue(modelContext: modelContext)
+        if queued > 0 {
+            showBanner("已加入 \(queued) 条系统分享到静默提取队列")
         }
         checkClipboard()
     }

@@ -138,7 +138,9 @@ struct ItemDetailView: View {
             set: { if !$0 { lightboxIndex = nil } }
         )) {
             if let idx = lightboxIndex {
-                MediaLightboxView(mediaItems: item.mediaItems, selectedIndex: idx)
+                MediaLightboxView(mediaItems: item.mediaItems, selectedIndex: idx) { asset in
+                    await saveSingleAssetMessage(asset)
+                }
             }
         }
         .sheet(isPresented: $showHighlightSheet) {
@@ -527,7 +529,12 @@ struct ItemDetailView: View {
     }
 
     private func saveSingleAsset(_ asset: MediaAsset) async {
-        guard !isSavingMedia else { return }
+        let msg = await saveSingleAssetMessage(asset)
+        if let msg { showToast(msg) }
+    }
+
+    private func saveSingleAssetMessage(_ asset: MediaAsset) async -> String? {
+        guard !isSavingMedia else { return nil }
         isSavingMedia = true
         defer { isSavingMedia = false }
 
@@ -536,29 +543,30 @@ struct ItemDetailView: View {
             case .staticImage:
                 if let local = AppGroupConfig.resolveMediaURL(relativePath: asset.localImagePath) {
                     try await LivePhotoSaver.saveStaticImage(url: local)
-                    showToast("图片已保存到相册")
+                    return "图片已保存到相册"
                 } else {
-                    showToast("图片尚未本地缓存")
+                    return "图片尚未本地缓存"
                 }
             case .livePhoto:
                 if let img = AppGroupConfig.resolveMediaURL(relativePath: asset.localImagePath),
                    let vid = AppGroupConfig.resolveMediaURL(relativePath: asset.localVideoPath) {
                     try await LivePhotoSaver.saveAsNativeLivePhoto(stillImageURL: img, motionVideoURL: vid)
-                    showToast("已合成苹果实况照片并存入相册")
+                    return "已合成苹果实况照片并存入相册"
                 } else if let img = AppGroupConfig.resolveMediaURL(relativePath: asset.localImagePath) {
                     try await LivePhotoSaver.saveStaticImage(url: img)
-                    showToast("已保存静图到相册")
+                    return "已保存静图到相册"
                 }
+                return "实况媒体尚未本地缓存"
             case .video:
                 if let vid = AppGroupConfig.resolveMediaURL(relativePath: asset.localVideoPath) {
                     try await LivePhotoSaver.saveVideo(url: vid)
-                    showToast("视频已保存到相册")
+                    return "视频已保存到相册"
                 } else {
-                    showToast("视频尚未本地缓存")
+                    return "视频尚未本地缓存"
                 }
             }
         } catch {
-            showToast(error.localizedDescription)
+            return error.localizedDescription
         }
     }
 

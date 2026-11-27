@@ -144,6 +144,8 @@ struct PlatformBadge: View {
         switch platform {
         case .douyin: return .cyan
         case .x: return .primary
+        case .heybox: return .indigo
+        case .coolapk: return .green
         case .web: return .blue
         }
     }
