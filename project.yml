@@ -1,0 +1,99 @@
+name: RecallGlass
+options:
+  bundleIdPrefix: com.xinyunhang
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    SWIFT_STRICT_CONCURRENCY: minimal
+    ENABLE_USER_SCRIPT_SANDBOXING: NO
+    CODE_SIGN_STYLE: Manual
+    ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+targets:
+  RecallGlass:
+    type: application
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: RecallGlass
+        excludes:
+          - "README.md"
+          - "*.entitlements"
+    entitlements:
+      path: RecallGlass/RecallGlass.entitlements
+    dependencies:
+      - target: RecallShareExtension
+        embed: true
+    info:
+      path: RecallGlass/Info.plist
+      properties:
+        CFBundleDisplayName: recall
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        NSPhotoLibraryUsageDescription: "保存收藏的图片、实况照片与视频到系统相册"
+        NSPhotoLibraryAddUsageDescription: "保存收藏的图片、实况照片与视频到系统相册"
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.xinyunhang.recallglass
+            CFBundleURLSchemes:
+              - recallglass
+    settings:
+      base:
+        PRODUCT_NAME: RecallGlass
+        PRODUCT_BUNDLE_IDENTIFIER: com.xinyunhang.recallglass
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+
+  RecallShareExtension:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: RecallShareExtension
+        excludes:
+          - "*.entitlements"
+      - path: RecallGlass/Shared
+    entitlements:
+      path: RecallShareExtension/RecallShareExtension.entitlements
+    info:
+      path: RecallShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: recall
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).ShareViewController"
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+    settings:
+      base:
+        PRODUCT_NAME: RecallShareExtension
+        PRODUCT_BUNDLE_IDENTIFIER: com.xinyunhang.recallglass.share
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+
+schemes:
+  RecallGlass:
+    build:
+      targets:
+        RecallGlass: all
+        RecallShareExtension: all

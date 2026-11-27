@@ -1,0 +1,79 @@
+name: Unsigned IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Xcode version
+        run: xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Archive (Release, no codesign)
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project RecallGlass.xcodeproj \
+            -scheme RecallGlass \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/RecallGlass.xcarchive" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            | tee "$RUNNER_TEMP/archive.log"
+
+      - name: Package Full & App-Only unsigned IPAs
+        run: |
+          set -euo pipefail
+          APP="$RUNNER_TEMP/RecallGlass.xcarchive/Products/Applications/RecallGlass.app"
+
+          # 1. Full IPA (includes RecallShareExtension.appex)
+          mkdir -p "$RUNNER_TEMP/Full/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/Full/Payload/"
+          (cd "$RUNNER_TEMP/Full" && ditto -c -k --sequesterRsrc --keepParent Payload "$RUNNER_TEMP/Recall-Full-unsigned.ipa")
+
+          # 2. AppOnly IPA (PlugIns stripped, single-target fallback)
+          mkdir -p "$RUNNER_TEMP/AppOnly/Payload"
+          cp -R "$APP" "$RUNNER_TEMP/AppOnly/Payload/"
+          rm -rf "$RUNNER_TEMP/AppOnly/Payload/RecallGlass.app/PlugIns"
+          (cd "$RUNNER_TEMP/AppOnly" && ditto -c -k --sequesterRsrc --keepParent Payload "$RUNNER_TEMP/Recall-AppOnly-unsigned.ipa")
+
+      - name: Upload Full Unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Recall-Full-unsigned-ipa
+          path: ${{ runner.temp }}/Recall-Full-unsigned.ipa
+
+      - name: Upload AppOnly Unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Recall-AppOnly-unsigned-ipa
+          path: ${{ runner.temp }}/Recall-AppOnly-unsigned.ipa
+
+      - name: Upload archive log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-log
+          path: ${{ runner.temp }}/archive.log
+          if-no-files-found: ignore
