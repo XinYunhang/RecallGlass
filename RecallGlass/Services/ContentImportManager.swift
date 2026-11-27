@@ -89,6 +89,56 @@ final class ContentImportManager {
         return item
     }
 
+    func refreshMedia(for item: CollectedItem, modelContext: ModelContext) async throws {
+        let input = item.sourceURL.isEmpty ? item.canonicalURL : item.sourceURL
+        guard let url = LinkSanitizer.extractURL(from: input) else {
+            throw ExtractionError.invalidURL
+        }
+
+        isImporting = true
+        lastErrorMessage = nil
+        defer {
+            isImporting = false
+            statusMessage = ""
+        }
+
+        let platform = LinkSanitizer.classify(url)
+        statusMessage = "正在重新提取\(platform.displayName)媒体..."
+
+        let post: ExtractedPost
+        switch platform {
+        case .douyin:
+            post = try await douyinExtractor.extract(from: url)
+        case .x:
+            post = try await xExtractor.extract(from: url)
+        case .web:
+            post = try await webExtractor.extract(from: url)
+        }
+
+        statusMessage = "正在更新本地高清缓存..."
+        MediaStorageManager.shared.deleteMedia(for: item.id)
+        let archived = await MediaStorageManager.shared.archiveMedia(for: post, itemID: item.id)
+
+        if !post.bodyText.isEmpty { item.bodyText = post.bodyText }
+        if !post.title.isEmpty { item.title = post.title }
+        if !post.hashtags.isEmpty { item.hashtags = post.hashtags }
+        if !post.authorName.isEmpty { item.authorName = post.authorName }
+        item.authorAvatarLocalPath = archived.avatarLocalPath ?? item.authorAvatarLocalPath
+        item.authorAvatarRemoteURL = post.authorAvatarURL ?? item.authorAvatarRemoteURL
+        item.coverLocalPath = archived.coverLocalPath ?? item.coverLocalPath
+        item.coverRemoteURL = post.coverURL ?? item.coverRemoteURL
+        if let w = post.coverWidth, let h = post.coverHeight {
+            item.coverWidth = Double(w)
+            item.coverHeight = Double(h)
+        }
+        item.bgmLocalPath = archived.bgmLocalPath ?? item.bgmLocalPath
+        item.bgmRemoteURL = post.bgmURL ?? item.bgmRemoteURL
+        item.mediaItems = archived.mediaItems
+        item.extractionSource = post.extractionSource
+
+        try modelContext.save()
+    }
+
     func processPendingShareQueue(modelContext: ModelContext) async -> Int {
         let entries = AppGroupConfig.drainPendingImports()
         guard !entries.isEmpty else { return 0 }

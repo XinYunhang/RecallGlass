@@ -20,7 +20,6 @@ final class DouyinWebExtractor: NSObject {
     }
 
     func extract(url: URL, sourceURL: String, awemeID: String, timeoutSeconds: Double = 14.0) async -> ExtractedPost? {
-        // Cancel any previous run cleanly
         finish(with: nil)
 
         return await withCheckedContinuation { cont in
@@ -47,6 +46,20 @@ final class DouyinWebExtractor: NSObject {
             let wv = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 844), configuration: config)
             wv.customUserAgent = DouyinParserHelper.mobileSafariUA
             wv.navigationDelegate = self
+            wv.alpha = 0.01
+            wv.isUserInteractionEnabled = false
+
+            // Attach to active window so WebKit does not throttle JS timers or XHR/fetch
+            if let keyWindow = UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap({ $0.windows })
+                .first(where: { $0.isKeyWindow }) ?? UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene })
+                .flatMap({ $0.windows })
+                .first {
+                keyWindow.insertSubview(wv, at: 0)
+            }
+
             self.webView = wv
 
             var request = URLRequest(url: url, timeoutInterval: timeoutSeconds)
@@ -65,7 +78,6 @@ final class DouyinWebExtractor: NSObject {
     private func evaluateDOMFallbackAndFinish() async {
         guard !isCompleted else { return }
 
-        // Check if any intercepted API payload already gave us a full post
         for payload in capturedJSONPayloads {
             if let aweme = DouyinParserHelper.findAwemeDictionary(in: payload),
                let post = DouyinParserHelper.parseAweme(
@@ -80,7 +92,6 @@ final class DouyinWebExtractor: NSObject {
             }
         }
 
-        // Otherwise query page globals & rendered DOM (<video>, <img>)
         guard let webView else {
             finish(with: nil)
             return
@@ -172,6 +183,7 @@ final class DouyinWebExtractor: NSObject {
             wv.stopLoading()
             wv.navigationDelegate = nil
             wv.configuration.userContentController.removeScriptMessageHandler(forName: "recallProbe")
+            wv.removeFromSuperview()
             self.webView = nil
         }
         let cont = continuation
@@ -291,7 +303,6 @@ extension DouyinWebExtractor: WKScriptMessageHandler {
 extension DouyinWebExtractor: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { [weak self] in
-            // Give JS a brief window to execute API fetches after DOM ready
             try? await Task.sleep(nanoseconds: 2_800_000_000)
             guard let self, !self.isCompleted else { return }
             await self.evaluateDOMFallbackAndFinish()

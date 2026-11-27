@@ -2,6 +2,7 @@ import Foundation
 
 enum DouyinParserHelper {
     static let mobileSafariUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+    static let androidMobileUA = "Mozilla/5.0 (Linux; Android 13; 2210132C Build/TKQ1.220829.002) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Mobile Safari/537.36"
 
     static func extractAwemeIDAndRoute(from url: URL) -> (awemeID: String, route: String)? {
         let str = url.absoluteString
@@ -65,25 +66,20 @@ enum DouyinParserHelper {
 
     static func findAwemeDictionary(in root: Any) -> [String: Any]? {
         if let dict = root as? [String: Any] {
-            // 1. Check slidesinfo style `aweme_details`
             if let details = dict["aweme_details"] as? [[String: Any]], let first = details.first,
                isUsableAweme(first) {
                 return first
             }
-            // 2. Check SSR `item_list`
             if let items = dict["item_list"] as? [[String: Any]], let first = items.first,
                isUsableAweme(first) {
                 return first
             }
-            // 3. Check `aweme_detail`
             if let detail = dict["aweme_detail"] as? [String: Any], isUsableAweme(detail) {
                 return detail
             }
-            // 4. Direct aweme object
             if isUsableAweme(dict) {
                 return dict
             }
-            // 5. Recurse into values
             for value in dict.values {
                 if let found = findAwemeDictionary(in: value) {
                     return found
@@ -146,7 +142,6 @@ enum DouyinParserHelper {
             }
         }
 
-        // Author
         let author = aweme["author"] as? [String: Any] ?? [:]
         let authorName = (author["nickname"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "抖音用户"
         let uniqueID = (author["unique_id"] as? String) ?? ""
@@ -156,7 +151,6 @@ enum DouyinParserHelper {
             ?? pickFirstURL(from: (author["avatar_168x168"] as? [String: Any])?["url_list"])
             ?? pickFirstURL(from: (author["avatar_larger"] as? [String: Any])?["url_list"])
 
-        // Timestamp
         var publishedAt: Date?
         if let ts = aweme["create_time"] as? TimeInterval, ts > 1_000_000_000 {
             publishedAt = Date(timeIntervalSince1970: ts)
@@ -164,39 +158,37 @@ enum DouyinParserHelper {
             publishedAt = Date(timeIntervalSince1970: TimeInterval(tsInt))
         }
 
-        // Stats
         let stats = aweme["statistics"] as? [String: Any] ?? [:]
         let likeCount = stats["digg_count"] as? Int
         let collectCount = stats["collect_count"] as? Int
         let commentCount = stats["comment_count"] as? Int
 
-        // Music (used for slides BGM)
         let music = aweme["music"] as? [String: Any] ?? [:]
         let bgmTitle = music["title"] as? String
         let bgmAuthor = music["author"] as? String
-        let bgmURL = pickFirstURL(from: (music["play_url"] as? [String: Any])?["url_list"])
+        let bgmURL = normalizeHTTPS(pickFirstURL(from: (music["play_url"] as? [String: Any])?["url_list"]))
 
-        // Product genre sub types (e.g., [1, 2] indicates mixed static + live/motion)
         let genreTypes = ((aweme["product_genre_info"] as? [String: Any])?["material_genre_sub_type_set"] as? [Int]) ?? []
         let postHasLiveHint = genreTypes.contains(2)
 
-        // Media parsing: distinguish images/slides (static + live photos) vs pure video
         var mediaItems: [MediaAsset] = []
         var coverURL: String?
         var coverWidth: Int?
         var coverHeight: Int?
 
-        if let images = aweme["images"] as? [[String: Any]], !images.isEmpty {
+        let rawImages = (aweme["images"] as? [[String: Any]]) ?? (aweme["image_list"] as? [[String: Any]])
+        if let images = rawImages, !images.isEmpty {
             for img in images {
                 let width = img["width"] as? Int
                 let height = img["height"] as? Int
                 let clipType = img["clip_type"] as? Int ?? 0
 
-                // Always prefer non-watermarked `url_list` over `download_url_list`
-                let imgURL = pickBestImageURL(from: img["url_list"] as? [String])
-                    ?? pickBestImageURL(from: img["download_url_list"] as? [String])
+                let imgURL = normalizeHTTPS(
+                    pickBestImageURL(from: img["url_list"] as? [String])
+                        ?? pickBestImageURL(from: img["urlList"] as? [String])
+                        ?? pickBestImageURL(from: img["download_url_list"] as? [String])
+                )
 
-                // Check attached motion video stream for Live Photo
                 let imgVideo = (img["video"] as? [String: Any]) ?? (img["live_photo"] as? [String: Any])
                 var motionURL: String?
                 var motionDuration: Double?
@@ -204,12 +196,14 @@ enum DouyinParserHelper {
                     motionURL = pickPlayURL(from: imgVideo, removeWatermark: true)
                     if let d = imgVideo["duration"] as? Double {
                         motionDuration = d > 100 ? d / 1000.0 : d
+                    } else if let dInt = imgVideo["duration"] as? Int {
+                        motionDuration = dInt > 100 ? Double(dInt) / 1000.0 : Double(dInt)
                     }
                 }
 
                 let resParam = img["resolution_log_param"] as? [String: Any] ?? [:]
                 let hasVideoResParam = resParam["video_publish_height"] != nil || resParam["video_source_height"] != nil
-                let isLiveClipType = clipType == 3 || clipType == 4
+                let isLiveClipType = clipType == 3 || clipType == 4 || clipType == 5
                 let likelyLive = (motionURL != nil) || hasVideoResParam || isLiveClipType || (postHasLiveHint && images.count == 1)
 
                 if let motionURL {
@@ -242,9 +236,11 @@ enum DouyinParserHelper {
             }
         } else if let video = aweme["video"] as? [String: Any] {
             let playURL = pickPlayURL(from: video, removeWatermark: true)
-            let vCover = pickBestImageURL(from: (video["origin_cover"] as? [String: Any])?["url_list"] as? [String])
-                ?? pickBestImageURL(from: (video["cover"] as? [String: Any])?["url_list"] as? [String])
-                ?? pickFirstURL(from: (video["dynamic_cover"] as? [String: Any])?["url_list"])
+            let vCover = normalizeHTTPS(
+                pickBestImageURL(from: (video["origin_cover"] as? [String: Any])?["url_list"] as? [String])
+                    ?? pickBestImageURL(from: (video["cover"] as? [String: Any])?["url_list"] as? [String])
+                    ?? pickFirstURL(from: (video["dynamic_cover"] as? [String: Any])?["url_list"])
+            )
             let w = video["width"] as? Int
             let h = video["height"] as? Int
             var dur: Double?
@@ -269,9 +265,8 @@ enum DouyinParserHelper {
             coverHeight = h
         }
 
-        // Top-level cover fallback for slides posts
         if coverURL == nil, let video = aweme["video"] as? [String: Any] {
-            coverURL = pickBestImageURL(from: (video["cover"] as? [String: Any])?["url_list"] as? [String])
+            coverURL = normalizeHTTPS(pickBestImageURL(from: (video["cover"] as? [String: Any])?["url_list"] as? [String]))
             coverWidth = video["width"] as? Int
             coverHeight = video["height"] as? Int
         }
@@ -290,7 +285,7 @@ enum DouyinParserHelper {
             hashtags: hashtags,
             authorName: authorName,
             authorHandle: authorHandle,
-            authorAvatarURL: avatarURL,
+            authorAvatarURL: normalizeHTTPS(avatarURL),
             publishedAt: publishedAt,
             coverURL: coverURL,
             coverWidth: coverWidth,
@@ -332,17 +327,17 @@ enum DouyinParserHelper {
             merged.mediaItems = fallback.mediaItems
             merged.extractionSource = fallback.extractionSource
         } else if !fallback.mediaItems.isEmpty {
-            // Enrich any static/missing-live item with motion stream if fallback has matching Live Photo
             for idx in merged.mediaItems.indices {
                 if merged.mediaItems[idx].kind == .staticImage,
-                   merged.mediaItems[idx].isLikelyLiveMissingMotion,
                    idx < fallback.mediaItems.count,
                    fallback.mediaItems[idx].kind == .livePhoto,
                    let motionURL = fallback.mediaItems[idx].remoteVideoURL {
                     merged.mediaItems[idx].kind = .livePhoto
                     merged.mediaItems[idx].remoteVideoURL = motionURL
                     merged.mediaItems[idx].isLikelyLiveMissingMotion = false
-                    merged.extractionSource = "\(merged.extractionSource)+\(fallback.extractionSource)"
+                    if !merged.extractionSource.contains(fallback.extractionSource) {
+                        merged.extractionSource = "\(merged.extractionSource)+\(fallback.extractionSource)"
+                    }
                 }
             }
         }
@@ -356,7 +351,6 @@ enum DouyinParserHelper {
 
     private static func pickBestImageURL(from list: [String]?) -> String? {
         guard let list, !list.isEmpty else { return nil }
-        // Prefer jpeg over webp when available (better compatibility & Live Photo pairing), avoiding watermarked URLs
         let nonWatermark = list.filter { !$0.contains("tplv-dy-water") }
         let pool = nonWatermark.isEmpty ? list : nonWatermark
         if let jpeg = pool.first(where: { $0.contains(".jpeg") || $0.contains(".jpg") }) {
@@ -370,22 +364,42 @@ enum DouyinParserHelper {
 
     private static func pickPlayURL(from videoDict: [String: Any], removeWatermark: Bool) -> String? {
         var candidates: [String] = []
-        if let playAddr = videoDict["play_addr"] as? [String: Any],
-           let list = playAddr["url_list"] as? [String] {
-            candidates.append(contentsOf: list)
-        }
-        if candidates.isEmpty, let bitRates = videoDict["bit_rate"] as? [[String: Any]] {
-            for br in bitRates {
+
+        // Prefer highest bitrate MP4 stream from bit_rate list if available
+        if let bitRates = videoDict["bit_rate"] as? [[String: Any]] {
+            let sorted = bitRates.sorted { ($0["bit_rate"] as? Int ?? 0) > ($1["bit_rate"] as? Int ?? 0) }
+            for br in sorted {
                 if let pa = br["play_addr"] as? [String: Any],
                    let list = pa["url_list"] as? [String] {
                     candidates.append(contentsOf: list)
                 }
             }
         }
+
+        if let playAddr = videoDict["play_addr"] as? [String: Any],
+           let list = playAddr["url_list"] as? [String] {
+            candidates.append(contentsOf: list)
+        }
+
+        // Fallback via uri -> snssdk 1080p play endpoint (never watermarked)
+        if candidates.isEmpty,
+           let playAddr = videoDict["play_addr"] as? [String: Any],
+           let uri = playAddr["uri"] as? String, !uri.isEmpty, !uri.contains("/") {
+            candidates.append("https://aweme.snssdk.com/aweme/v1/play/?video_id=\(uri)&ratio=1080p&line=0")
+        }
+
         guard var best = candidates.first(where: { !$0.isEmpty }) else { return nil }
         if removeWatermark {
             best = best.replacingOccurrences(of: "playwm", with: "play")
         }
-        return best
+        return normalizeHTTPS(best)
+    }
+
+    private static func normalizeHTTPS(_ urlString: String?) -> String? {
+        guard let urlString, !urlString.isEmpty else { return nil }
+        if urlString.hasPrefix("http://") {
+            return "https://" + urlString.dropFirst("http://".count)
+        }
+        return urlString
     }
 }

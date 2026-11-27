@@ -29,13 +29,12 @@ final class DouyinExtractor {
     }
 
     func extract(from inputURL: URL) async throws -> ExtractedPost {
-        // Stage 1: Follow short-link redirect to discover canonical share URL & awemeID
+        // Stage 1: Follow short-link redirect to discover full canonical URL & awemeID
         let resolved = try await resolveURLAndFetchHTML(inputURL)
         let canonicalURL = resolved.finalURL
 
         guard let parsedID = DouyinParserHelper.extractAwemeIDAndRoute(from: canonicalURL)
                 ?? DouyinParserHelper.extractAwemeIDAndRoute(from: inputURL) else {
-            // Try hidden WebView directly if URL couldn't be parsed to an ID
             if let fallback = await DouyinWebExtractor.shared.extract(
                 url: canonicalURL,
                 sourceURL: inputURL.absoluteString,
@@ -48,68 +47,77 @@ final class DouyinExtractor {
 
         let awemeID = parsedID.awemeID
         let route = parsedID.route
-        let shareURLString = "https://www.iesdouyin.com/share/\(route)/\(awemeID)/"
-        let shareURL = URL(string: shareURLString) ?? canonicalURL
+        let cleanShareURLString = "https://www.iesdouyin.com/share/\(route)/\(awemeID)/"
+        let shareURL = URL(string: cleanShareURLString) ?? canonicalURL
+        let webFallbackURL = canonicalURL.host?.contains("douyin") == true ? canonicalURL : shareURL
 
-        // Stage 2: Mobile share page SSR + direct iesdouyin APIs
         var primaryPost: ExtractedPost?
 
-        // 2a. Inspect SSR HTML from the resolved share page (or explicitly fetched mobile share page)
-        let htmlToParse: String
-        if canonicalURL.host?.contains("iesdouyin.com") == true && !resolved.html.isEmpty {
-            htmlToParse = resolved.html
-        } else {
-            htmlToParse = (try? await fetchText(url: shareURL)) ?? resolved.html
+        // Stage 2A: Mobile detail API (returns complete video, static images & Live Photo motion tracks)
+        if let detailPost = await fetchAmemvDetail(
+            awemeID: awemeID,
+            sourceURL: inputURL.absoluteString,
+            canonicalURL: cleanShareURLString
+        ) {
+            primaryPost = detailPost
         }
 
-        for marker in ["window._ROUTER_DATA =", "window._ROUTER_DATA=", "window._SSR_DATA =", "window._SSR_DATA="] {
-            if let jsonDict = DouyinParserHelper.extractJSONAssignment(marker: marker, in: htmlToParse),
-               let aweme = DouyinParserHelper.findAwemeDictionary(in: jsonDict),
-               let post = DouyinParserHelper.parseAweme(
-                aweme,
-                sourceURL: inputURL.absoluteString,
-                canonicalURL: shareURLString,
-                extractionSource: "SSR"
-               ) {
-                primaryPost = post
-                break
-            }
-        }
-
-        // 2b. Direct slidesinfo API (works reliably for slides/note & returns full metadata + unwatermarked images)
-        if primaryPost == nil || route == "slides" || route == "note" {
-            if let slidesPost = await fetchSlidesInfo(
-                awemeID: awemeID,
-                sourceURL: inputURL.absoluteString,
-                canonicalURL: shareURLString
-            ) {
-                if let existing = primaryPost {
-                    primaryPost = DouyinParserHelper.merge(primary: existing, fallback: slidesPost)
-                } else {
-                    primaryPost = slidesPost
-                }
-            }
-        }
-
-        // 2c. Direct iteminfo API fallback for video links when SSR omitted videoInfoRes
+        // Stage 2B: Mobile share page SSR + slidesinfo / iteminfo fallback or enrichment
         if primaryPost == nil || primaryPost?.mediaItems.isEmpty == true {
-            if let itemPost = await fetchItemInfo(
-                awemeID: awemeID,
-                sourceURL: inputURL.absoluteString,
-                canonicalURL: shareURLString
-            ) {
-                if let existing = primaryPost {
-                    primaryPost = DouyinParserHelper.merge(primary: existing, fallback: itemPost)
-                } else {
-                    primaryPost = itemPost
+            let htmlToParse: String
+            if canonicalURL.host?.contains("iesdouyin.com") == true && !resolved.html.isEmpty {
+                htmlToParse = resolved.html
+            } else {
+                htmlToParse = (try? await fetchText(url: shareURL)) ?? resolved.html
+            }
+
+            for marker in ["window._ROUTER_DATA =", "window._ROUTER_DATA=", "window._SSR_DATA =", "window._SSR_DATA="] {
+                if let jsonDict = DouyinParserHelper.extractJSONAssignment(marker: marker, in: htmlToParse),
+                   let aweme = DouyinParserHelper.findAwemeDictionary(in: jsonDict),
+                   let post = DouyinParserHelper.parseAweme(
+                    aweme,
+                    sourceURL: inputURL.absoluteString,
+                    canonicalURL: cleanShareURLString,
+                    extractionSource: "SSR"
+                   ) {
+                    primaryPost = post
+                    break
+                }
+            }
+
+            if primaryPost == nil || route == "slides" || route == "note" {
+                if let slidesPost = await fetchSlidesInfo(
+                    awemeID: awemeID,
+                    sourceURL: inputURL.absoluteString,
+                    canonicalURL: cleanShareURLString
+                ) {
+                    if let existing = primaryPost {
+                        primaryPost = DouyinParserHelper.merge(primary: existing, fallback: slidesPost)
+                    } else {
+                        primaryPost = slidesPost
+                    }
+                }
+            }
+
+            if primaryPost == nil || primaryPost?.mediaItems.isEmpty == true {
+                if let itemPost = await fetchItemInfo(
+                    awemeID: awemeID,
+                    sourceURL: inputURL.absoluteString,
+                    canonicalURL: cleanShareURLString
+                ) {
+                    if let existing = primaryPost {
+                        primaryPost = DouyinParserHelper.merge(primary: existing, fallback: itemPost)
+                    } else {
+                        primaryPost = itemPost
+                    }
                 }
             }
         }
 
-        // Stage 3: Hidden WKWebView fallback when SSR/API returned no media OR Live Photo motion track was omitted
+        // Stage 3: Window-attached WKWebView fallback with full redirect URL & shared cookies
         if primaryPost == nil || primaryPost?.needsDouyinWebFallback == true {
             if let webPost = await DouyinWebExtractor.shared.extract(
-                url: shareURL,
+                url: webFallbackURL,
                 sourceURL: inputURL.absoluteString,
                 awemeID: awemeID
             ) {
@@ -148,11 +156,26 @@ final class DouyinExtractor {
         return String(data: data, encoding: .utf8) ?? ""
     }
 
+    private func fetchAmemvDetail(awemeID: String, sourceURL: String, canonicalURL: String) async -> ExtractedPost? {
+        let apiURLString = "https://api.amemv.com/aweme/v1/aweme/detail/?aweme_id=\(awemeID)&aid=6383&device_platform=web&version_code=190500&version_name=19.5.0"
+        guard let url = URL(string: apiURLString) else { return nil }
+        return await fetchAndParseAPI(
+            url: url,
+            userAgent: DouyinParserHelper.androidMobileUA,
+            referer: nil,
+            sourceURL: sourceURL,
+            canonicalURL: canonicalURL,
+            tag: "MobileDetail"
+        )
+    }
+
     private func fetchSlidesInfo(awemeID: String, sourceURL: String, canonicalURL: String) async -> ExtractedPost? {
         let apiURLString = "https://www.iesdouyin.com/web/api/v2/aweme/slidesinfo/?aweme_ids=%5B\(awemeID)%5D&request_source=200"
         guard let url = URL(string: apiURLString) else { return nil }
         return await fetchAndParseAPI(
             url: url,
+            userAgent: DouyinParserHelper.mobileSafariUA,
+            referer: "https://www.iesdouyin.com/",
             sourceURL: sourceURL,
             canonicalURL: canonicalURL,
             tag: "SlidesInfo"
@@ -164,17 +187,28 @@ final class DouyinExtractor {
         guard let url = URL(string: apiURLString) else { return nil }
         return await fetchAndParseAPI(
             url: url,
+            userAgent: DouyinParserHelper.mobileSafariUA,
+            referer: "https://www.iesdouyin.com/",
             sourceURL: sourceURL,
             canonicalURL: canonicalURL,
             tag: "ItemInfo"
         )
     }
 
-    private func fetchAndParseAPI(url: URL, sourceURL: String, canonicalURL: String, tag: String) async -> ExtractedPost? {
+    private func fetchAndParseAPI(
+        url: URL,
+        userAgent: String,
+        referer: String?,
+        sourceURL: String,
+        canonicalURL: String,
+        tag: String
+    ) async -> ExtractedPost? {
         var req = URLRequest(url: url)
-        req.setValue(DouyinParserHelper.mobileSafariUA, forHTTPHeaderField: "User-Agent")
-        req.setValue("https://www.iesdouyin.com/", forHTTPHeaderField: "Referer")
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        if let referer {
+            req.setValue(referer, forHTTPHeaderField: "Referer")
+        }
+        req.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
 
         guard let (data, response) = try? await session.data(for: req),
               let http = response as? HTTPURLResponse,

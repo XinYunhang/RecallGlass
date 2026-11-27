@@ -144,16 +144,35 @@ final class MediaStorageManager {
         referer: String?
     ) async -> String? {
         guard let url = URL(string: urlString) else { return nil }
-        var req = URLRequest(url: url)
-        req.setValue(DouyinParserHelper.mobileSafariUA, forHTTPHeaderField: "User-Agent")
-        if let referer {
-            req.setValue(referer, forHTTPHeaderField: "Referer")
+
+        let refererCandidates: [String?]
+        if referer == "https://www.iesdouyin.com/" {
+            refererCandidates = ["https://www.iesdouyin.com/", "https://www.douyin.com/", nil]
+        } else {
+            refererCandidates = [referer]
         }
 
-        guard let (data, response) = try? await session.data(for: req),
-              let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode),
-              !data.isEmpty else {
+        var downloaded: (Data, HTTPURLResponse)?
+        for ref in refererCandidates {
+            var req = URLRequest(url: url)
+            let ua = (referer == "https://www.iesdouyin.com/")
+                ? DouyinParserHelper.androidMobileUA
+                : DouyinParserHelper.mobileSafariUA
+            req.setValue(ua, forHTTPHeaderField: "User-Agent")
+            if let ref {
+                req.setValue(ref, forHTTPHeaderField: "Referer")
+            }
+
+            if let (data, response) = try? await session.data(for: req),
+               let http = response as? HTTPURLResponse,
+               (200..<300).contains(http.statusCode),
+               !data.isEmpty {
+                downloaded = (data, http)
+                break
+            }
+        }
+
+        guard let (data, http) = downloaded else {
             return nil
         }
 

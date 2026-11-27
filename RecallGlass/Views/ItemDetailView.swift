@@ -103,6 +103,12 @@ struct ItemDetailView: View {
                     }
 
                     Button {
+                        Task { await refreshItemMedia() }
+                    } label: {
+                        Label("重新提取媒体（补全实况/视频）", systemImage: "arrow.clockwise")
+                    }
+
+                    Button {
                         UIPasteboard.general.string = item.sourceURL
                         showToast("已复制原链接")
                     } label: {
@@ -588,6 +594,21 @@ struct ItemDetailView: View {
             }
         }
         showToast("已保存 \(count) 个媒体到系统相册")
+    }
+
+    private func refreshItemMedia() async {
+        showToast("正在重新提取媒体...")
+        do {
+            try await ContentImportManager.shared.refreshMedia(for: item, modelContext: modelContext)
+            let liveCount = item.mediaItems.filter { $0.kind == .livePhoto }.count
+            if liveCount > 0 {
+                showToast("已更新：含 \(liveCount) 张实况动态图")
+            } else {
+                showToast("媒体已刷新（\(item.extractionSource)）")
+            }
+        } catch {
+            showToast(error.localizedDescription)
+        }
     }
 
     private func deleteItem() {

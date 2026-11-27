@@ -4,13 +4,14 @@ import UIKit
 import ImageIO
 
 /// Borderless native Live Photo / dynamic photo renderer (no video player chrome or scrubber).
-/// Supports paired motion video loops (tap or long-press) as well as multi-frame animated WebP/GIF.
+/// Auto-plays paired motion video smoothly on appear (muted), and supports native animated WebP/GIF.
 struct LivePhotoMediaView: View {
     let asset: MediaAsset
     var onSaveLivePhoto: ((MediaAsset) -> Void)? = nil
     var onOpenLightbox: (() -> Void)? = nil
 
     @State private var isPlayingLive = false
+    @State private var userPaused = false
     @State private var isMuted = true
     @State private var player: AVQueuePlayer?
     @State private var looper: AVPlayerLooper?
@@ -31,11 +32,12 @@ struct LivePhotoMediaView: View {
                 )
             }
 
-            // Borderless motion layer that smoothly cross-fades over the still image
+            // Borderless motion layer that smoothly fades in over the still image
             if let player {
                 BorderlessPlayerLayerView(player: player)
+                    .aspectRatio(asset.aspectRatio, contentMode: .fit)
                     .opacity(isPlayingLive ? 1 : 0)
-                    .animation(.easeInOut(duration: 0.2), value: isPlayingLive)
+                    .animation(.easeInOut(duration: 0.22), value: isPlayingLive)
                     .allowsHitTesting(false)
             }
 
@@ -62,7 +64,7 @@ struct LivePhotoMediaView: View {
                     Spacer()
 
                     HStack(spacing: 6) {
-                        if hasMotionVideo && isPlayingLive {
+                        if hasMotionVideo {
                             Button {
                                 isMuted.toggle()
                                 player?.isMuted = isMuted
@@ -96,9 +98,9 @@ struct LivePhotoMediaView: View {
 
                 if asset.isLikelyLiveMissingMotion && !hasMotionVideo && animatedFrames.isEmpty {
                     HStack {
-                        Text("已保存高清静图 · 点右上角抖音授权可补全实况动态轨")
+                        Text("缺失动态轨 · 点右上角「··· → 重新提取媒体」尝试补全")
                             .font(.system(size: 10.5))
-                            .foregroundStyle(.white.opacity(0.9))
+                            .foregroundStyle(.white.opacity(0.92))
                             .padding(.horizontal, 9)
                             .padding(.vertical, 4)
                             .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
@@ -120,17 +122,25 @@ struct LivePhotoMediaView: View {
         .onLongPressGesture(minimumDuration: 0.25, pressing: { pressing in
             guard hasMotionVideo else { return }
             if pressing {
+                userPaused = false
                 startLivePlayback()
-            } else {
-                stopLivePlayback()
             }
         }, perform: {})
-        .task(id: asset.id) {
+        .task(id: "\(asset.id)|\(asset.localVideoPath ?? "")|\(asset.remoteVideoURL ?? "")") {
             loadAnimatedFramesIfApplicable()
             preparePlayerIfNeeded()
+            if hasMotionVideo && !userPaused {
+                startLivePlayback()
+            }
+        }
+        .onAppear {
+            if hasMotionVideo && !userPaused {
+                startLivePlayback()
+            }
         }
         .onDisappear {
             player?.pause()
+            isPlayingLive = false
         }
     }
 
@@ -151,8 +161,10 @@ struct LivePhotoMediaView: View {
     private func togglePlayback() {
         guard hasMotionVideo else { return }
         if isPlayingLive {
+            userPaused = true
             stopLivePlayback()
         } else {
+            userPaused = false
             startLivePlayback()
         }
     }
@@ -162,7 +174,6 @@ struct LivePhotoMediaView: View {
             preparePlayerIfNeeded()
         }
         player?.isMuted = isMuted
-        player?.seek(to: .zero)
         player?.play()
         isPlayingLive = true
     }
@@ -229,7 +240,7 @@ struct BorderlessPlayerLayerView: UIViewRepresentable {
     func makeUIView(context: Context) -> PlayerContainerUIView {
         let view = PlayerContainerUIView()
         view.playerLayer.player = player
-        view.playerLayer.videoGravity = .resizeAspectFill
+        view.playerLayer.videoGravity = .resizeAspect
         return view
     }
 
