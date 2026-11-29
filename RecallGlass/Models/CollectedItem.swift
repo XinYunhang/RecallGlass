@@ -24,6 +24,30 @@ struct TextHighlight: Identifiable, Codable, Hashable {
     }
 }
 
+struct ChatMessage: Identifiable, Codable, Hashable {
+    enum Role: String, Codable, Hashable {
+        case user
+        case assistant
+    }
+
+    var id: UUID
+    var role: Role
+    var content: String
+    var createdAt: Date
+
+    init(
+        id: UUID = UUID(),
+        role: Role,
+        content: String,
+        createdAt: Date = Date()
+    ) {
+        self.id = id
+        self.role = role
+        self.content = content
+        self.createdAt = createdAt
+    }
+}
+
 @Model
 final class CollectionFolder {
     @Attribute(.unique) var id: UUID
@@ -88,6 +112,7 @@ final class CollectedItem {
     var hashtagsData: Data
     var highlightsData: Data
     var quotedPostData: Data?
+    var aiChatData: Data?
 
     init(
         id: UUID = UUID(),
@@ -119,7 +144,8 @@ final class CollectedItem {
         mediaItems: [MediaAsset] = [],
         hashtags: [String] = [],
         highlights: [TextHighlight] = [],
-        quotedPost: QuotedPost? = nil
+        quotedPost: QuotedPost? = nil,
+        aiMessages: [ChatMessage] = []
     ) {
         self.id = id
         self.sourceURL = sourceURL
@@ -151,6 +177,7 @@ final class CollectedItem {
         self.hashtagsData = (try? JSONEncoder().encode(hashtags)) ?? Data()
         self.highlightsData = (try? JSONEncoder().encode(highlights)) ?? Data()
         self.quotedPostData = quotedPost.flatMap { try? JSONEncoder().encode($0) }
+        self.aiChatData = aiMessages.isEmpty ? nil : (try? JSONEncoder().encode(aiMessages))
     }
 
     var platform: SourcePlatform {
@@ -180,6 +207,16 @@ final class CollectedItem {
         }
         set {
             quotedPostData = newValue.flatMap { try? JSONEncoder().encode($0) }
+        }
+    }
+
+    var aiMessages: [ChatMessage] {
+        get {
+            guard let aiChatData else { return [] }
+            return (try? JSONDecoder().decode([ChatMessage].self, from: aiChatData)) ?? []
+        }
+        set {
+            aiChatData = newValue.isEmpty ? nil : (try? JSONEncoder().encode(newValue))
         }
     }
 

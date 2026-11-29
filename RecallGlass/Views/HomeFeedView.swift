@@ -16,6 +16,7 @@ struct HomeFeedView: View {
     @State private var addSheetPrefill = ""
     @State private var showDouyinSession = false
     @State private var showSettings = false
+    @State private var showLANTransfer = false
 
     @State private var detectedClipboardText: String?
     @State private var dismissedClipboardText: String?
@@ -163,6 +164,9 @@ struct HomeFeedView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
             }
+            .sheet(isPresented: $showLANTransfer) {
+                LANTransferView()
+            }
             .task {
                 await syncPendingAndClipboard()
             }
@@ -218,6 +222,12 @@ struct HomeFeedView: View {
                         showDouyinSession = true
                     } label: {
                         Label("平台网页会话（抖音/小黑盒/酷安）", systemImage: "person.badge.key")
+                    }
+
+                    Button {
+                        showLANTransfer = true
+                    } label: {
+                        Label("局域网资源互传", systemImage: "wifi.circle")
                     }
 
                     Button {

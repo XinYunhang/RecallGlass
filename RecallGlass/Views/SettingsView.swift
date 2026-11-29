@@ -41,6 +41,7 @@ struct RecallBackupDocument: Codable {
         var hashtags: [String]
         var highlights: [TextHighlight]
         var quotedPost: QuotedPost?
+        var aiMessages: [ChatMessage]?
     }
 }
 
@@ -49,6 +50,10 @@ struct SettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \CollectedItem.createdAt, order: .reverse) private var items: [CollectedItem]
     @Query(sort: \CollectionFolder.sortOrder) private var folders: [CollectionFolder]
+
+    @State private var aiConfig = AIConfigStore.shared
+    @State private var isTestingAI = false
+    @State private var aiTestResult: String?
 
     @State private var cacheSizeText = "计算中..."
     @State private var showExporter = false
@@ -59,6 +64,57 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section("AI 读取与总结（OpenAI 兼容接口）") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(AIProviderPreset.allCases) { preset in
+                                Button(preset.rawValue) {
+                                    aiConfig.applyPreset(preset)
+                                    aiTestResult = nil
+                                }
+                                .font(.caption.weight(.medium))
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+
+                    TextField("Base URL（如 https://api.deepseek.com/v1）", text: $aiConfig.baseURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+
+                    SecureField("API Key（安全存储于系统钥匙串）", text: $aiConfig.apiKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    TextField("模型名称（如 deepseek-chat / gpt-4o-mini）", text: $aiConfig.modelName)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+
+                    Toggle("对话时附带收藏图片（需视觉模型）", isOn: $aiConfig.includeImages)
+
+                    Button {
+                        Task { await runAITest() }
+                    } label: {
+                        HStack {
+                            Label("测试 AI 连接", systemImage: "bolt.horizontal.circle")
+                            Spacer()
+                            if isTestingAI {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                    }
+                    .disabled(isTestingAI || !aiConfig.isConfigured)
+
+                    if let aiTestResult {
+                        Text(aiTestResult)
+                            .font(.footnote)
+                            .foregroundStyle(aiTestResult.contains("成功") ? .green : .red)
+                    }
+                }
+
                 Section("App Group 与分享菜单") {
                     LabeledContent("App Group 状态", value: AppGroupConfig.isAppGroupAvailable ? "已激活" : "本地回退模式")
                     LabeledContent("Bundle ID", value: Bundle.main.bundleIdentifier ?? "com.xinyunhang.recallglass")
@@ -73,7 +129,7 @@ struct SettingsView: View {
                     Button {
                         prepareExport()
                     } label: {
-                        Label("导出 JSON 备份（含笔记与高亮）", systemImage: "square.and.arrow.up")
+                        Label("导出 JSON 备份（含笔记、高亮与对话）", systemImage: "square.and.arrow.up")
                     }
 
                     Button {
@@ -126,6 +182,17 @@ struct SettingsView: View {
         }
     }
 
+    private func runAITest() async {
+        isTestingAI = true
+        aiTestResult = nil
+        defer { isTestingAI = false }
+        do {
+            aiTestResult = try await AIService.shared.testConnection()
+        } catch {
+            aiTestResult = error.localizedDescription
+        }
+    }
+
     private func prepareExport() {
         let folderBackups = folders.map {
             RecallBackupDocument.FolderBackup(
@@ -162,7 +229,8 @@ struct SettingsView: View {
                 mediaItems: $0.mediaItems,
                 hashtags: $0.hashtags,
                 highlights: $0.highlights,
-                quotedPost: $0.quotedPost
+                quotedPost: $0.quotedPost,
+                aiMessages: $0.aiMessages
             )
         }
         let doc = RecallBackupDocument(exportedAt: Date(), folders: folderBackups, items: itemBackups)
@@ -220,7 +288,8 @@ struct SettingsView: View {
                 mediaItems: b.mediaItems,
                 hashtags: b.hashtags,
                 highlights: b.highlights,
-                quotedPost: b.quotedPost
+                quotedPost: b.quotedPost,
+                aiMessages: b.aiMessages ?? []
             )
             modelContext.insert(newItem)
             restored += 1

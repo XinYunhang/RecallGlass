@@ -21,6 +21,8 @@ struct ItemDetailView: View {
     @State private var toastMessage: String?
     @State private var bgmPlayer: AVPlayer?
     @State private var isPlayingBGM = false
+    @State private var showSettings = false
+    @State private var showLANTransfer = false
 
     private let highlightPalette = ["#38BDF8", "#34D399", "#FBBF24", "#F472B6", "#A78BFA"]
 
@@ -51,6 +53,10 @@ struct ItemDetailView: View {
                     }
 
                     notesAndHighlightsSection
+
+                    ItemChatSectionView(item: item) {
+                        showSettings = true
+                    }
                 }
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
@@ -109,6 +115,12 @@ struct ItemDetailView: View {
                     }
 
                     Button {
+                        showLANTransfer = true
+                    } label: {
+                        Label("局域网发送给附近设备", systemImage: "wifi.circle")
+                    }
+
+                    Button {
                         UIPasteboard.general.string = item.sourceURL
                         showToast("已复制原链接")
                     } label: {
@@ -145,6 +157,12 @@ struct ItemDetailView: View {
         }
         .sheet(isPresented: $showHighlightSheet) {
             highlightComposerSheet
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView()
+        }
+        .sheet(isPresented: $showLANTransfer) {
+            LANTransferView(preselectedItem: item)
         }
         .onDisappear {
             bgmPlayer?.pause()
