@@ -4,6 +4,7 @@ import WebKit
 struct DouyinSessionSheet: View {
     enum SessionSite: String, CaseIterable, Identifiable {
         case douyin = "抖音"
+        case xiaohongshu = "小红书"
         case heybox = "小黑盒"
         case coolapk = "酷安"
 
@@ -12,6 +13,7 @@ struct DouyinSessionSheet: View {
         var homeURL: URL {
             switch self {
             case .douyin: return URL(string: "https://www.douyin.com/")!
+            case .xiaohongshu: return URL(string: "https://www.xiaohongshu.com/explore")!
             case .heybox: return URL(string: "https://www.xiaoheihe.cn/app/bbs/home")!
             case .coolapk: return URL(string: "https://www.coolapk.com/")!
             }

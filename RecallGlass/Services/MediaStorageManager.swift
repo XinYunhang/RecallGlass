@@ -156,6 +156,9 @@ final class MediaStorageManager {
         switch platform {
         case .douyin: return "https://www.iesdouyin.com/"
         case .x: return "https://x.com/"
+        case .xiaohongshu: return "https://www.xiaohongshu.com/"
+        case .bilibili: return "https://www.bilibili.com/"
+        case .github: return nil
         case .heybox: return "https://www.xiaoheihe.cn/"
         case .coolapk: return "https://www.coolapk.com/"
         case .web: return nil

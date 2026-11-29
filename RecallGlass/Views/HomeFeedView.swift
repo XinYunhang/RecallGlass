@@ -221,7 +221,7 @@ struct HomeFeedView: View {
                     Button {
                         showDouyinSession = true
                     } label: {
-                        Label("平台网页会话（抖音/小黑盒/酷安）", systemImage: "person.badge.key")
+                        Label("平台网页会话（登录/过验证）", systemImage: "person.badge.key")
                     }
 
                     Button {
@@ -474,7 +474,7 @@ struct HomeFeedView: View {
                 .foregroundStyle(.cyan)
             Text("还没有收藏内容")
                 .font(.headline)
-            Text("支持抖音、X、小黑盒、酷安及网页链接：复制链接后打开 recall 或点右下角「+」即可静默提取并本地归档。")
+            Text("支持抖音、小红书、X、B站、GitHub、酷安、小黑盒及网页：复制链接后打开 recall 或点右下角「+」即可静默提取。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

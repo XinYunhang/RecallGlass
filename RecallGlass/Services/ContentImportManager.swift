@@ -216,6 +216,12 @@ final class ContentImportManager {
             return try await douyinExtractor.extract(from: url)
         case .x:
             return try await xExtractor.extract(from: url)
+        case .xiaohongshu:
+            return try await XiaohongshuExtractor().extract(from: url)
+        case .bilibili:
+            return try await BilibiliExtractor().extract(from: url)
+        case .github:
+            return try await GitHubExtractor().extract(from: url)
         case .coolapk:
             return try await CoolApkExtractor().extract(from: url)
         case .heybox:

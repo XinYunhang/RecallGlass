@@ -3,6 +3,9 @@ import Foundation
 enum SourcePlatform: String, Codable, CaseIterable, Hashable {
     case douyin
     case x
+    case xiaohongshu
+    case bilibili
+    case github
     case heybox
     case coolapk
     case web
@@ -11,6 +14,9 @@ enum SourcePlatform: String, Codable, CaseIterable, Hashable {
         switch self {
         case .douyin: return "抖音"
         case .x: return "X"
+        case .xiaohongshu: return "小红书"
+        case .bilibili: return "B站"
+        case .github: return "GitHub"
         case .heybox: return "小黑盒"
         case .coolapk: return "酷安"
         case .web: return "网页"
@@ -21,6 +27,9 @@ enum SourcePlatform: String, Codable, CaseIterable, Hashable {
         switch self {
         case .douyin: return "play.rectangle.on.rectangle"
         case .x: return "bubble.left.and.text.bubble.right"
+        case .xiaohongshu: return "book.pages.fill"
+        case .bilibili: return "play.tv.fill"
+        case .github: return "chevron.left.forwardslash.chevron.right"
         case .heybox: return "gamecontroller.fill"
         case .coolapk: return "app.badge.fill"
         case .web: return "safari"
@@ -77,7 +86,59 @@ enum LinkSanitizer {
         if host.contains("coolapk.com") {
             return .coolapk
         }
+        if host.contains("xiaohongshu.com") || host.contains("xhslink.com") {
+            return .xiaohongshu
+        }
+        if host.contains("bilibili.com") || host == "b23.tv" || host.hasSuffix(".b23.tv") {
+            return .bilibili
+        }
+        if host == "github.com" || host == "www.github.com" {
+            return .github
+        }
         return .web
+    }
+
+    static func extractBilibiliID(from url: URL) -> (bvid: String?, aid: String?) {
+        let str = url.absoluteString
+        if let regex = try? NSRegularExpression(pattern: #"(BV[0-9A-Za-z]{10})"#),
+           let match = regex.firstMatch(in: str, range: NSRange(str.startIndex..<str.endIndex, in: str)),
+           match.numberOfRanges >= 2,
+           let r = Range(match.range(at: 1), in: str) {
+            return (String(str[r]), nil)
+        }
+        if let regex = try? NSRegularExpression(pattern: #"(?:/av|aid=)(\d+)"#, options: [.caseInsensitive]),
+           let match = regex.firstMatch(in: str, range: NSRange(str.startIndex..<str.endIndex, in: str)),
+           match.numberOfRanges >= 2,
+           let r = Range(match.range(at: 1), in: str) {
+            return (nil, String(str[r]))
+        }
+        return (nil, nil)
+    }
+
+    static func extractGitHubRepo(from url: URL) -> (owner: String, repo: String)? {
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 2 else { return nil }
+        let owner = parts[0]
+        var repo = parts[1]
+        if repo.hasSuffix(".git") { repo = String(repo.dropLast(4)) }
+        let reservedOwners = Set(["settings", "explore", "topics", "trending", "notifications", "marketplace", "orgs", "users", "search", "login"])
+        guard !owner.isEmpty, !repo.isEmpty, !reservedOwners.contains(owner.lowercased()) else {
+            return nil
+        }
+        return (owner, repo)
+    }
+
+    static func extractXiaohongshuNoteID(from url: URL) -> String? {
+        let str = url.absoluteString
+        for pat in [#"/explore/([0-9a-fA-F]{16,32})"#, #"/discovery/item/([0-9a-fA-F]{16,32})"#, #"note_id=([0-9a-fA-F]{16,32})"#] {
+            if let regex = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
+               let match = regex.firstMatch(in: str, range: NSRange(str.startIndex..<str.endIndex, in: str)),
+               match.numberOfRanges >= 2,
+               let r = Range(match.range(at: 1), in: str) {
+                return String(str[r])
+            }
+        }
+        return nil
     }
 
     static func extractTweetID(from url: URL) -> String? {

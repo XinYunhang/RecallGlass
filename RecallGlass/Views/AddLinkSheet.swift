@@ -14,8 +14,9 @@ struct AddLinkSheet: View {
             VStack(spacing: 18) {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                        Label("粘贴抖音 / X / 小黑盒 / 酷安 / 网页链接", systemImage: "link.badge.plus")
-                            .font(.system(size: 13.5, weight: .semibold))
+                        Label("粘贴抖音 / 小红书 / X / B站 / GitHub / 酷安 / 小黑盒链接", systemImage: "link.badge.plus")
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(2)
                         Spacer()
                         Button("粘贴剪贴板") {
                             if let clip = UIPasteboard.general.string {
