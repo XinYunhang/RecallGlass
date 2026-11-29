@@ -95,9 +95,9 @@ enum LinkSanitizer {
     static func extractHeyboxLinkID(from url: URL) -> String? {
         let str = url.absoluteString
         let patterns = [
-            #"(?:link_id|post_id)=(\d+)"#,
-            #"/bbs/link/(\d+)"#,
-            #"/app/bbs/link/(\d+)"#
+            #"(?:link_id|post_id)=([0-9a-zA-Z_-]+)"#,
+            #"/bbs/link/([0-9a-zA-Z_-]+)"#,
+            #"/app/bbs/link/([0-9a-zA-Z_-]+)"#
         ]
         for pat in patterns {
             if let regex = try? NSRegularExpression(pattern: pat, options: [.caseInsensitive]),
@@ -108,6 +108,27 @@ enum LinkSanitizer {
             }
         }
         return nil
+    }
+
+    static func extractCoolapkHashtags(from text: String) -> [String] {
+        var result: [String] = []
+        var seen = Set<String>()
+        // Match #topic# style first, then fallback to #tag
+        for pattern in [#"(?<!\S)#([^#\n\r]{1,28})#"#, #"#\s*([^\s#@\n\r.,!?;:，。！？；：]+)"#] {
+            if let regex = try? NSRegularExpression(pattern: pattern) {
+                let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+                for match in regex.matches(in: text, range: nsRange) {
+                    guard match.numberOfRanges >= 2, let r = Range(match.range(at: 1), in: text) else { continue }
+                    let tag = String(text[r]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !tag.isEmpty, tag.count <= 28 else { continue }
+                    let lower = tag.lowercased()
+                    if seen.insert(lower).inserted {
+                        result.append(tag)
+                    }
+                }
+            }
+        }
+        return result
     }
 
     static func extractCoolapkFeedID(from url: URL) -> String? {

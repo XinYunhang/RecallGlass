@@ -170,42 +170,60 @@ final class MediaStorageManager {
         fallbackExt: String,
         referer: String?
     ) async -> String? {
-        guard let url = URL(string: urlString) else { return nil }
+        let normalizedStr: String
+        if urlString.hasPrefix("//") {
+            normalizedStr = "https:" + urlString
+        } else {
+            normalizedStr = urlString
+        }
+        guard let url = URL(string: normalizedStr) else { return nil }
 
         let refererCandidates: [String?]
         if referer == "https://www.iesdouyin.com/" {
             refererCandidates = ["https://www.iesdouyin.com/", "https://www.douyin.com/", nil]
+        } else if referer == "https://www.xiaoheihe.cn/" {
+            refererCandidates = [nil, "https://www.xiaoheihe.cn/"]
         } else if let referer {
             refererCandidates = [referer, nil]
         } else {
             refererCandidates = [nil]
         }
 
-        var downloaded: (Data, HTTPURLResponse)?
-        for ref in refererCandidates {
-            var req = URLRequest(url: url)
-            let ua = (referer == "https://www.iesdouyin.com/")
-                ? DouyinParserHelper.androidMobileUA
-                : DouyinParserHelper.mobileSafariUA
-            req.setValue(ua, forHTTPHeaderField: "User-Agent")
-            if let ref {
-                req.setValue(ref, forHTTPHeaderField: "Referer")
-            }
+        // For CoolApk original image URLs, also allow fallback to `.m.jpg` thumbnail if full-res is absent
+        var urlCandidates = [url]
+        if referer == "https://www.coolapk.com/",
+           !normalizedStr.hasSuffix(".m.jpg"),
+           let thumbURL = URL(string: normalizedStr + ".m.jpg") {
+            urlCandidates.append(thumbURL)
+        }
 
-            if let (data, response) = try? await session.data(for: req),
-               let http = response as? HTTPURLResponse,
-               (200..<300).contains(http.statusCode),
-               !data.isEmpty {
-                downloaded = (data, http)
-                break
+        var downloaded: (Data, HTTPURLResponse, URL)?
+        outer: for targetURL in urlCandidates {
+            for ref in refererCandidates {
+                var req = URLRequest(url: targetURL)
+                let ua = (referer == "https://www.iesdouyin.com/")
+                    ? DouyinParserHelper.androidMobileUA
+                    : DouyinParserHelper.mobileSafariUA
+                req.setValue(ua, forHTTPHeaderField: "User-Agent")
+                if let ref {
+                    req.setValue(ref, forHTTPHeaderField: "Referer")
+                }
+
+                if let (data, response) = try? await session.data(for: req),
+                   let http = response as? HTTPURLResponse,
+                   (200..<300).contains(http.statusCode),
+                   !data.isEmpty {
+                    downloaded = (data, http, targetURL)
+                    break outer
+                }
             }
         }
 
-        guard let (data, http) = downloaded else {
+        guard let (data, http, finalURL) = downloaded else {
             return nil
         }
 
-        let ext = detectExtension(data: data, mimeType: http.mimeType, url: url, fallback: fallbackExt)
+        let ext = detectExtension(data: data, mimeType: http.mimeType, url: finalURL, fallback: fallbackExt)
         let filename = "\(baseName).\(ext)"
         let fileURL = dir.appendingPathComponent(filename)
         do {

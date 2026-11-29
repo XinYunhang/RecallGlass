@@ -9,6 +9,7 @@ final class CommunityWebExtractor: NSObject {
     private var webView: WKWebView?
     private var continuation: CheckedContinuation<ExtractedPost?, Never>?
     private var timeoutTask: Task<Void, Never>?
+    private var pollTask: Task<Void, Never>?
     private var capturedJSONPayloads: [[String: Any]] = []
     private var currentPlatform: SourcePlatform = .web
     private var currentURL: URL?
@@ -19,17 +20,19 @@ final class CommunityWebExtractor: NSObject {
         super.init()
     }
 
-    func extract(url: URL, platform: SourcePlatform, sourceURL: String, timeoutSeconds: Double = 14.0) async throws -> ExtractedPost {
+    func extract(url: URL, platform: SourcePlatform, sourceURL: String, timeoutSeconds: Double = 16.0) async throws -> ExtractedPost {
         if let post = await runWebExtraction(url: url, platform: platform, sourceURL: sourceURL, timeoutSeconds: timeoutSeconds) {
             return post
         }
-        // Fallback to direct HTML parse if WebView was blocked or empty
+
+        if platform == .heybox {
+            throw ExtractionError.emptyPayload("小黑盒页面未能加载完整内容，请点击右上角「··· → 平台网页会话 → 小黑盒」登录或过一次人机验证后再试")
+        }
+
         let fallback = try await WebExtractor().extract(from: url)
         var adapted = fallback
         adapted.platform = platform
-        if platform == .heybox {
-            adapted.externalID = LinkSanitizer.extractHeyboxLinkID(from: url) ?? fallback.externalID
-        } else if platform == .coolapk {
+        if platform == .coolapk {
             adapted.externalID = LinkSanitizer.extractCoolapkFeedID(from: url) ?? fallback.externalID
         }
         return adapted
@@ -89,6 +92,41 @@ final class CommunityWebExtractor: NSObject {
         }
     }
 
+    private func startDOMPollingAfterFinish() {
+        pollTask?.cancel()
+        pollTask = Task { [weak self] in
+            // Poll up to ~7.2s for Vite/React SPA bundles to render content or fire link/tree API
+            for attempt in 0..<12 {
+                try? await Task.sleep(nanoseconds: 600_000_000)
+                guard let self, !self.isCompleted else { return }
+
+                for payload in self.capturedJSONPayloads {
+                    if let post = self.parseCapturedJSON(payload) {
+                        self.finish(with: post)
+                        return
+                    }
+                }
+
+                if attempt >= 3, let post = await self.inspectRenderedDOM() {
+                    self.finish(with: post)
+                    return
+                }
+            }
+            guard let self, !self.isCompleted else { return }
+            await self.evaluateDOMAndFinish()
+        }
+    }
+
+    private func inspectRenderedDOM() async -> ExtractedPost? {
+        guard let webView, let url = currentURL else { return nil }
+        guard let raw = try? await webView.evaluateJavaScript(Self.domExtractJS) as? String,
+              let data = raw.data(using: .utf8),
+              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return buildPostFromDOM(dict, url: url)
+    }
+
     private func evaluateDOMAndFinish() async {
         guard !isCompleted else { return }
 
@@ -99,18 +137,9 @@ final class CommunityWebExtractor: NSObject {
             }
         }
 
-        guard let webView, let url = currentURL else {
-            finish(with: nil)
+        if let post = await inspectRenderedDOM() {
+            finish(with: post)
             return
-        }
-
-        if let raw = try? await webView.evaluateJavaScript(Self.domExtractJS) as? String,
-           let data = raw.data(using: .utf8),
-           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            if let post = buildPostFromDOM(dict, url: url) {
-                finish(with: post)
-                return
-            }
         }
 
         finish(with: nil)
@@ -129,50 +158,109 @@ final class CommunityWebExtractor: NSObject {
     }
 
     private func parseHeyboxJSON(_ root: [String: Any], url: URL) -> ExtractedPost? {
+        if let status = root["status"] as? String, status.lowercased() == "failed" {
+            return nil
+        }
         let result = root["result"] as? [String: Any] ?? root
         let link = (result["link"] as? [String: Any])
             ?? (result["post"] as? [String: Any])
             ?? (root["data"] as? [String: Any])
             ?? result
 
-        let title = (link["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        var textBlocks: [String] = []
-        if let rawText = link["text"] as? String, !rawText.isEmpty {
-            textBlocks.append(stripHTML(rawText))
-        }
-        if let contentArr = link["content"] as? [[String: Any]] {
-            for block in contentArr {
-                if let t = block["text"] as? String, !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    textBlocks.append(stripHTML(t))
-                }
-            }
-        }
-        if textBlocks.isEmpty, let desc = link["description"] as? String {
-            textBlocks.append(stripHTML(desc))
+        // Guard against unrelated recommendation payloads
+        guard link["linkid"] != nil || link["link_id"] != nil || link["title"] != nil || link["text"] != nil || link["content"] != nil else {
+            return nil
         }
 
+        let title = (link["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+
+        var textBlocks: [String] = []
         var imageURLs: [String] = []
-        if let imgs = link["imgs"] as? [String] {
-            imageURLs.append(contentsOf: imgs)
+        var mediaAssets: [MediaAsset] = []
+
+        func appendImage(_ raw: String?, width: Int? = nil, height: Int? = nil) {
+            guard let norm = normalizeURL(raw) else { return }
+            guard !imageURLs.contains(norm) else { return }
+            imageURLs.append(norm)
+            mediaAssets.append(MediaAsset(kind: .staticImage, remoteImageURL: norm, width: width, height: height))
         }
-        if let thumbs = link["thumb_list"] as? [String] {
-            for t in thumbs where !imageURLs.contains(t) { imageURLs.append(t) }
-        }
-        if let contentArr = link["content"] as? [[String: Any]] {
-            for block in contentArr {
-                if let img = block["url"] as? String ?? block["img"] as? String,
-                   img.hasPrefix("http"), !imageURLs.contains(img) {
-                    imageURLs.append(img)
+
+        // Mirror Heybox frontend `HH()` / `qH()` block unwrapper (up to 3 JSON nesting levels)
+        let blocks = unwrapHeyboxBlocks(from: link["content"]) ?? unwrapHeyboxBlocks(from: link["text"])
+        if let blocks, !blocks.isEmpty {
+            for block in blocks {
+                let bType = (block["type"] as? String)?.lowercased() ?? "text"
+                switch bType {
+                case "text", "html":
+                    if let rawText = block["text"] as? String {
+                        let cleaned = stripHTML(rawText).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty { textBlocks.append(cleaned) }
+                        for htmlImg in extractHTMLImages(from: rawText) {
+                            appendImage(htmlImg)
+                        }
+                    }
+                case "img", "image", "gif":
+                    let imgCandidate = (block["original_url"] as? String)
+                        ?? (block["url"] as? String)
+                        ?? (block["src"] as? String)
+                        ?? (block["img"] as? String)
+                    let w = block["width"] as? Int
+                    let h = block["height"] as? Int
+                    appendImage(imgCandidate, width: w, height: h)
+                case "video":
+                    let vidCandidate = (block["video_url"] as? String)
+                        ?? (block["url"] as? String)
+                        ?? (block["src"] as? String)
+                    let thumb = normalizeURL((block["cover"] as? String) ?? (block["thumb"] as? String) ?? (block["poster"] as? String))
+                    if let vidURL = normalizeURL(vidCandidate) {
+                        mediaAssets.append(MediaAsset(kind: .video, remoteImageURL: thumb, remoteVideoURL: vidURL))
+                    }
+                default:
+                    if let t = block["text"] as? String {
+                        let cleaned = stripHTML(t).trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !cleaned.isEmpty { textBlocks.append(cleaned) }
+                    }
+                    if let u = block["url"] as? String ?? block["img"] as? String {
+                        appendImage(u)
+                    }
                 }
             }
+        } else {
+            if let rawText = link["text"] as? String, !rawText.isEmpty {
+                let cleaned = stripHTML(rawText).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { textBlocks.append(cleaned) }
+                for htmlImg in extractHTMLImages(from: rawText) {
+                    appendImage(htmlImg)
+                }
+            }
+            if textBlocks.isEmpty, let desc = (link["description"] as? String) ?? (link["article_desc"] as? String) {
+                let cleaned = stripHTML(desc).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !cleaned.isEmpty { textBlocks.append(cleaned) }
+            }
+        }
+
+        // Top-level image / video arrays on `link`
+        if let imgs = link["imgs"] as? [String] {
+            for im in imgs { appendImage(im) }
+        }
+        if let thumbs = link["thumbs"] as? [String] ?? link["thumb_list"] as? [String] {
+            for t in thumbs { appendImage(t) }
+        }
+        if let vidStr = normalizeURL(link["video_url"] as? String),
+           !mediaAssets.contains(where: { $0.kind == .video }) {
+            let thumb = normalizeURL((link["video_thumb"] as? String) ?? imageURLs.first)
+            mediaAssets.insert(MediaAsset(kind: .video, remoteImageURL: thumb, remoteVideoURL: vidStr), at: 0)
         }
 
         let bodyText = textBlocks.joined(separator: "\n\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty || !bodyText.isEmpty || !imageURLs.isEmpty else { return nil }
+        guard !title.isEmpty || !bodyText.isEmpty || !mediaAssets.isEmpty else { return nil }
 
-        let user = (link["user"] as? [String: Any]) ?? (result["user"] as? [String: Any]) ?? [:]
+        let user = (link["user"] as? [String: Any])
+            ?? (link["poster"] as? [String: Any])
+            ?? (result["user"] as? [String: Any])
+            ?? [:]
         let authorName = (user["username"] as? String) ?? (link["author_name"] as? String) ?? "小黑盒用户"
-        let avatar = user["avatar"] as? String
+        let avatar = normalizeURL((user["avatar"] as? String) ?? (user["avartar"] as? String))
 
         var hashtags: [String] = []
         if let topics = link["topics"] as? [[String: Any]] {
@@ -182,8 +270,10 @@ final class CommunityWebExtractor: NSObject {
                 }
             }
         }
+        if let tagName = link["link_tag"] as? String, !tagName.isEmpty, !hashtags.contains(tagName) {
+            hashtags.append(tagName)
+        }
 
-        let assets = imageURLs.map { MediaAsset(kind: .staticImage, remoteImageURL: $0) }
         let extID = (link["linkid"] as? String)
             ?? (link["link_id"] as? String)
             ?? LinkSanitizer.extractHeyboxLinkID(from: url)
@@ -201,19 +291,57 @@ final class CommunityWebExtractor: NSObject {
             authorHandle: "",
             authorAvatarURL: avatar,
             publishedAt: nil,
-            coverURL: assets.first?.remoteImageURL,
-            coverWidth: 4,
-            coverHeight: 3,
-            mediaItems: assets,
+            coverURL: mediaAssets.first?.remoteImageURL ?? imageURLs.first,
+            coverWidth: mediaAssets.first?.width ?? 4,
+            coverHeight: mediaAssets.first?.height ?? 3,
+            mediaItems: mediaAssets,
             bgmTitle: nil,
             bgmAuthor: nil,
             bgmURL: nil,
             quotedPost: nil,
-            likeCount: link["up_num"] as? Int ?? link["like_count"] as? Int,
-            collectCount: nil,
+            likeCount: link["up_num"] as? Int ?? link["like_count"] as? Int ?? link["up"] as? Int,
+            collectCount: link["favour_count"] as? Int,
             commentCount: link["comment_num"] as? Int,
             extractionSource: "HeyboxAPI"
         )
+    }
+
+    private func unwrapHeyboxBlocks(from raw: Any?) -> [[String: Any]]? {
+        var current: Any? = raw
+        for _ in 0..<3 {
+            guard let val = current else { return nil }
+            if let arr = val as? [[String: Any]] {
+                return arr
+            }
+            if let dict = val as? [String: Any] {
+                if let c = dict["content"] { current = c; continue }
+                if let t = dict["text"] { current = t; continue }
+                return nil
+            }
+            if let str = val as? String {
+                let trimmed = str.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("[") || trimmed.hasPrefix("{") || trimmed.hasPrefix("\""),
+                   let data = trimmed.data(using: .utf8),
+                   let parsed = try? JSONSerialization.jsonObject(with: data) {
+                    current = parsed
+                    continue
+                }
+                return nil
+            }
+            return nil
+        }
+        return nil
+    }
+
+    private func extractHTMLImages(from html: String) -> [String] {
+        guard let rx = try? NSRegularExpression(pattern: #"<img[^>]+src=["']([^"']+)["']"#, options: [.caseInsensitive]) else {
+            return []
+        }
+        let range = NSRange(html.startIndex..<html.endIndex, in: html)
+        return rx.matches(in: html, range: range).compactMap { m in
+            guard m.numberOfRanges >= 2, let r = Range(m.range(at: 1), in: html) else { return nil }
+            return normalizeURL(String(html[r]))
+        }
     }
 
     private func parseCoolapkJSON(_ root: [String: Any], url: URL) -> ExtractedPost? {
@@ -224,19 +352,21 @@ final class CommunityWebExtractor: NSObject {
 
         var imageURLs: [String] = []
         if let picArr = data["picArr"] as? [String] {
-            imageURLs.append(contentsOf: picArr.filter { $0.hasPrefix("http") })
+            for p in picArr {
+                if let u = normalizeURL(p) { imageURLs.append(u) }
+            }
         }
-        if imageURLs.isEmpty, let pic = data["pic"] as? String, pic.hasPrefix("http") {
+        if imageURLs.isEmpty, let pic = normalizeURL(data["pic"] as? String) {
             imageURLs.append(pic)
         }
 
         guard !title.isEmpty || !cleanMsg.isEmpty || !imageURLs.isEmpty else { return nil }
 
         let authorName = (data["username"] as? String) ?? "酷安用户"
-        let avatar = data["userAvatar"] as? String
+        let avatar = normalizeURL(data["userAvatar"] as? String)
         let tagsRaw = (data["tags"] as? String) ?? ""
         var hashtags = tagsRaw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        for t in LinkSanitizer.extractHashtags(from: cleanMsg) where !hashtags.contains(t) {
+        for t in LinkSanitizer.extractCoolapkHashtags(from: cleanMsg) where !hashtags.contains(t) {
             hashtags.append(t)
         }
 
@@ -277,17 +407,17 @@ final class CommunityWebExtractor: NSObject {
         let title = (dict["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let body = (dict["body"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let author = (dict["author"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let avatar = dict["avatar"] as? String
-        let imageURLs = (dict["images"] as? [String]) ?? []
-        let videoSrc = (dict["videoSrc"] as? String) ?? ""
+        let avatar = normalizeURL(dict["avatar"] as? String)
+        let imageURLs = ((dict["images"] as? [String]) ?? []).compactMap { normalizeURL($0) }
+        let videoSrc = normalizeURL(dict["videoSrc"] as? String)
 
-        guard !title.isEmpty || !body.isEmpty || !imageURLs.isEmpty else { return nil }
+        guard !body.isEmpty || !imageURLs.isEmpty else { return nil }
 
         var assets: [MediaAsset] = []
-        if !videoSrc.isEmpty && videoSrc.hasPrefix("http") {
+        if let videoSrc {
             assets.append(MediaAsset(kind: .video, remoteImageURL: imageURLs.first, remoteVideoURL: videoSrc))
         }
-        for img in imageURLs where img.hasPrefix("http") {
+        for img in imageURLs {
             assets.append(MediaAsset(kind: .staticImage, remoteImageURL: img))
         }
 
@@ -303,7 +433,7 @@ final class CommunityWebExtractor: NSObject {
             externalID: extID,
             title: title.isEmpty ? String(body.prefix(60)) : title,
             bodyText: body.isEmpty ? title : body,
-            hashtags: LinkSanitizer.extractHashtags(from: body),
+            hashtags: LinkSanitizer.extractCoolapkHashtags(from: body),
             authorName: author.isEmpty ? defaultAuthor : author,
             authorHandle: "",
             authorAvatarURL: avatar,
@@ -321,6 +451,15 @@ final class CommunityWebExtractor: NSObject {
             commentCount: nil,
             extractionSource: "\(currentPlatform.displayName)DOM"
         )
+    }
+
+    private func normalizeURL(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.hasPrefix("//") { return "https:" + trimmed }
+        if trimmed.hasPrefix("http://") { return "https://" + trimmed.dropFirst("http://".count) }
+        return trimmed.hasPrefix("https://") ? trimmed : nil
     }
 
     private func stripHTML(_ raw: String) -> String {
@@ -342,6 +481,8 @@ final class CommunityWebExtractor: NSObject {
         isCompleted = true
         timeoutTask?.cancel()
         timeoutTask = nil
+        pollTask?.cancel()
+        pollTask = nil
         if let wv = webView {
             wv.stopLoading()
             wv.navigationDelegate = nil
@@ -360,8 +501,8 @@ final class CommunityWebExtractor: NSObject {
       window.__recallCommunityHooked = true;
       function shouldReport(url) {
         if (!url) return false;
-        return url.indexOf('bbs/app/link') !== -1
-          || url.indexOf('post_share') !== -1
+        if (url.indexOf('recommend_share') !== -1) return false;
+        return url.indexOf('/bbs/app/link/tree') !== -1
           || url.indexOf('feed/detail') !== -1
           || url.indexOf('/v6/feed') !== -1;
       }
@@ -405,30 +546,37 @@ final class CommunityWebExtractor: NSObject {
 
     private static let domExtractJS = """
     (function() {
-      var titleEl = document.querySelector('h1, .post-title, [class*="title"], [class*="Title"]');
+      function norm(s) {
+        if (!s) return '';
+        s = s.trim();
+        if (s.startsWith('//')) return 'https:' + s;
+        return s;
+      }
+      var titleEl = document.querySelector('h1, .post-title, [class*="article-title"], [class*="title"]');
       var title = titleEl ? (titleEl.innerText || '').trim() : (document.title || '');
       var authorEl = document.querySelector('[class*="author-name"], [class*="username"], [class*="nick"], .user-name');
       var author = authorEl ? (authorEl.innerText || '').trim() : '';
       var avatarEl = document.querySelector('[class*="avatar"] img, img[class*="avatar"]');
-      var avatar = avatarEl ? (avatarEl.currentSrc || avatarEl.src || '') : '';
+      var avatar = avatarEl ? norm(avatarEl.currentSrc || avatarEl.src || '') : '';
       var paragraphs = [];
-      document.querySelectorAll('article p, [class*="content"] p, [class*="article"] p, .feed-message, [class*="post-content"], [class*="message-text"]').forEach(function(el) {
+      document.querySelectorAll('article p, [class*="hb-article"] p, [class*="content"] p, .feed-message, [class*="post-content"], [class*="message-text"]').forEach(function(el) {
         var t = (el.innerText || '').trim();
         if (t && t.length >= 2 && paragraphs.indexOf(t) === -1) {
           paragraphs.push(t);
         }
       });
       if (paragraphs.length === 0) {
-        var mainEl = document.querySelector('article, main, [class*="detail"], [class*="post"]');
+        var mainEl = document.querySelector('article, main, [class*="hb-article"], [class*="detail"], #root');
         if (mainEl && mainEl.innerText) {
-          paragraphs.push(mainEl.innerText.trim().slice(0, 3000));
+          var txt = mainEl.innerText.trim();
+          if (txt.length > 20) paragraphs.push(txt.slice(0, 4000));
         }
       }
       var imgs = [];
       document.querySelectorAll('img').forEach(function(img) {
-        var s = img.currentSrc || img.src || img.getAttribute('data-src') || '';
+        var s = norm(img.getAttribute('data-original') || img.getAttribute('data-src') || img.currentSrc || img.src || '');
         if (!s || !s.startsWith('http')) return;
-        if (s.indexOf('avatar') !== -1 || s.indexOf('emoji') !== -1 || s.indexOf('icon') !== -1) return;
+        if (s.indexOf('avatar') !== -1 || s.indexOf('emoji') !== -1 || s.indexOf('icon') !== -1 || s.indexOf('static.max-c.com') !== -1 || s.indexOf('/qr/') !== -1) return;
         var w = img.naturalWidth || img.width || 0;
         var h = img.naturalHeight || img.height || 0;
         if ((w === 0 && h === 0) || (w >= 120 && h >= 120)) {
@@ -436,7 +584,7 @@ final class CommunityWebExtractor: NSObject {
         }
       });
       var videoEl = document.querySelector('video');
-      var videoSrc = videoEl ? (videoEl.currentSrc || videoEl.src || '') : '';
+      var videoSrc = videoEl ? norm(videoEl.currentSrc || videoEl.src || '') : '';
       return JSON.stringify({
         title: title,
         author: author,
@@ -467,11 +615,7 @@ extension CommunityWebExtractor: WKScriptMessageHandler {
 
 extension CommunityWebExtractor: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 2_600_000_000)
-            guard let self, !self.isCompleted else { return }
-            await self.evaluateDOMAndFinish()
-        }
+        startDOMPollingAfterFinish()
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

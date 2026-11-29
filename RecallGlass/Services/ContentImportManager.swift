@@ -216,8 +216,10 @@ final class ContentImportManager {
             return try await douyinExtractor.extract(from: url)
         case .x:
             return try await xExtractor.extract(from: url)
-        case .heybox, .coolapk:
-            return try await CommunityWebExtractor.shared.extract(url: url, platform: platform, sourceURL: url.absoluteString)
+        case .coolapk:
+            return try await CoolApkExtractor().extract(from: url)
+        case .heybox:
+            return try await CommunityWebExtractor.shared.extract(url: url, platform: .heybox, sourceURL: url.absoluteString)
         case .web:
             return try await webExtractor.extract(from: url)
         }
