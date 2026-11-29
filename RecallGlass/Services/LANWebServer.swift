@@ -39,8 +39,8 @@ final class LANWebServer {
             params.allowLocalEndpointReuse = true
             let preferredPort = NWEndpoint.Port(rawValue: 8765)
             let nwListener: NWListener
-            if let preferredPort {
-                nwListener = (try? NWListener(using: params, on: preferredPort)) ?? (try NWListener(using: params))
+            if let preferredPort, let fixed = try? NWListener(using: params, on: preferredPort) {
+                nwListener = fixed
             } else {
                 nwListener = try NWListener(using: params)
             }
