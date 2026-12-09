@@ -60,6 +60,7 @@ struct SettingsView: View {
     @State private var showImporter = false
     @State private var backupDocument: BackupJSONFile?
     @State private var statusBanner: String?
+    @State private var showWiredTransfer = false
 
     var body: some View {
         NavigationStack {
@@ -137,6 +138,12 @@ struct SettingsView: View {
                     } label: {
                         Label("从 JSON 备份恢复", systemImage: "square.and.arrow.down")
                     }
+
+                    Button {
+                        showWiredTransfer = true
+                    } label: {
+                        Label("有线导入与局域网互传", systemImage: "cable.connector")
+                    }
                 }
 
                 if let statusBanner {
@@ -178,6 +185,9 @@ struct SettingsView: View {
                 if case .success(let url) = result {
                     restoreBackup(from: url)
                 }
+            }
+            .sheet(isPresented: $showWiredTransfer) {
+                LANTransferView(initialMode: .wiredUSB)
             }
         }
     }

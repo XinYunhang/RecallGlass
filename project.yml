@@ -47,6 +47,8 @@ targets:
           - _recallglass._udp
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         CFBundleURLTypes:
           - CFBundleTypeRole: Editor
             CFBundleURLName: com.xinyunhang.recallglass
@@ -56,8 +58,8 @@ targets:
       base:
         PRODUCT_NAME: RecallGlass
         PRODUCT_BUNDLE_IDENTIFIER: com.xinyunhang.recallglass
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "1.6.0"
+        CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
 
@@ -90,8 +92,8 @@ targets:
       base:
         PRODUCT_NAME: RecallShareExtension
         PRODUCT_BUNDLE_IDENTIFIER: com.xinyunhang.recallglass.share
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "1.6.0"
+        CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
 

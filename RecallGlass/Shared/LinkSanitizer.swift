@@ -69,6 +69,44 @@ enum LinkSanitizer {
         return nil
     }
 
+    static func extractAllURLs(from rawText: String) -> [URL] {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+
+        var results: [URL] = []
+        var seen = Set<String>()
+
+        func appendUnique(_ url: URL) {
+            let clean = cleanTrailingPunctuation(url)
+            guard let scheme = clean.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
+            if seen.insert(clean.absoluteString).inserted {
+                results.append(clean)
+            }
+        }
+
+        if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
+            let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            for match in detector.matches(in: trimmed, options: [], range: nsRange) {
+                if let url = match.url {
+                    appendUnique(url)
+                }
+            }
+        }
+
+        let pattern = #"https?://[^\s\u{3000}<>"'\]）)】]+"#
+        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
+            let nsRange = NSRange(trimmed.startIndex..<trimmed.endIndex, in: trimmed)
+            for match in regex.matches(in: trimmed, options: [], range: nsRange) {
+                if let range = Range(match.range, in: trimmed),
+                   let url = URL(string: String(trimmed[range])) {
+                    appendUnique(url)
+                }
+            }
+        }
+
+        return results
+    }
+
     static func classify(_ url: URL) -> SourcePlatform {
         let host = (url.host ?? "").lowercased()
         if host.contains("douyin.com") || host.contains("iesdouyin.com") {

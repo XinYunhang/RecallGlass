@@ -234,6 +234,7 @@ final class LANTransferManager: NSObject {
     private var browser: MCNearbyServiceBrowser?
     private var activeContext: ModelContext?
     private var progressObservation: NSKeyValueObservation?
+    private var connectingPeerNames: Set<String> = []
 
     var isActive = false
     var discoveredPeers: [MCPeerID] = []
@@ -244,8 +245,33 @@ final class LANTransferManager: NSObject {
     var lastError: String?
 
     private override init() {
-        self.localPeerID = MCPeerID(displayName: UIDevice.current.name)
+        self.localPeerID = Self.loadOrCreatePeerID()
         super.init()
+    }
+
+    private static func loadOrCreatePeerID() -> MCPeerID {
+        let nameKey = "recall.lan.peerDisplayName"
+        let dataKey = "recall.lan.peerid"
+        let currentName = UIDevice.current.name
+        let defaults = UserDefaults.standard
+
+        if defaults.string(forKey: nameKey) == currentName,
+           let savedData = defaults.data(forKey: dataKey),
+           let unarchived = try? NSKeyedUnarchiver.unarchivedObject(ofClass: MCPeerID.self, from: savedData) {
+            return unarchived
+        }
+
+        let peer = MCPeerID(displayName: currentName)
+        if let encoded = try? NSKeyedArchiver.archivedData(withRootObject: peer, requiringSecureCoding: true) {
+            defaults.set(currentName, forKey: nameKey)
+            defaults.set(encoded, forKey: dataKey)
+        }
+        return peer
+    }
+
+    func restart(modelContext: ModelContext) {
+        stop()
+        start(modelContext: modelContext)
     }
 
     func start(modelContext: ModelContext) {
@@ -255,8 +281,9 @@ final class LANTransferManager: NSObject {
         lastError = nil
         discoveredPeers = []
         connectedPeers = []
+        connectingPeerNames = []
 
-        let sess = MCSession(peer: localPeerID, securityIdentity: nil, encryptionPreference: .required)
+        let sess = MCSession(peer: localPeerID, securityIdentity: nil, encryptionPreference: .optional)
         sess.delegate = self
         self.session = sess
 
@@ -354,12 +381,19 @@ extension LANTransferManager: MCSessionDelegate {
             self.connectedPeers = peers
             switch state {
             case .connected:
+                self.connectingPeerNames.remove(peerID.displayName)
+                self.lastError = nil
                 self.transferStatus = "已连接到 \(peerID.displayName)"
             case .connecting:
+                self.connectingPeerNames.insert(peerID.displayName)
                 self.transferStatus = "正在与 \(peerID.displayName) 建立连接..."
             case .notConnected:
+                let wasConnecting = self.connectingPeerNames.remove(peerID.displayName) != nil
                 if self.isActive {
                     self.transferStatus = "\(peerID.displayName) 已断开连接"
+                    if wasConnecting {
+                        self.lastError = "与 \(peerID.displayName) 连接握手失败，请确认双方已开启「本地网络」权限且未处于校园网客户端隔离环境"
+                    }
                 }
             @unknown default:
                 break

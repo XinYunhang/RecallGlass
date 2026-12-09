@@ -7,6 +7,12 @@ import SwiftData
 import UIKit
 import Observation
 
+struct LANEndpoint: Identifiable, Hashable {
+    let id: String
+    let label: String
+    let url: String
+}
+
 @MainActor
 @Observable
 final class LANWebServer {
@@ -15,14 +21,21 @@ final class LANWebServer {
     var isRunning = false
     var serverURLString: String?
     var qrImage: UIImage?
+    var availableEndpoints: [LANEndpoint] = []
+    var selectedEndpointURL: String?
+    var localNetworkPermissionDenied = false
+    var activePort: UInt16 = 8765
+    var requestCount = 0
     var statusText = ""
     var highlightedItemID: UUID?
     var pcPushedLinks: [String] = []
     var lastError: String?
 
     private var listener: NWListener?
+    private var bonjourProbe: NWListener?
     private var modelContext: ModelContext?
     private let queue = DispatchQueue(label: "recall.lan.webserver", qos: .userInitiated)
+    private nonisolated(unsafe) var activeConnections: [ObjectIdentifier: NWConnection] = [:]
 
     private init() {}
 
@@ -32,7 +45,9 @@ final class LANWebServer {
         guard !isRunning else { return }
 
         lastError = nil
+        localNetworkPermissionDenied = false
         pcPushedLinks = []
+        requestCount = 0
 
         do {
             let params = NWParameters.tcp
@@ -51,17 +66,13 @@ final class LANWebServer {
                     switch state {
                     case .ready:
                         let port = nwListener.port?.rawValue ?? 8765
-                        if let ip = Self.localWiFiIPAddress() {
-                            let url = "http://\(ip):\(port)"
-                            self.serverURLString = url
-                            self.qrImage = Self.makeQRCode(for: url)
-                            self.isRunning = true
-                            self.statusText = "服务已就绪，电脑浏览器打开下方地址或扫码即可互传"
-                        } else {
-                            self.isRunning = true
-                            self.serverURLString = "http://localhost:\(port)"
-                            self.statusText = "未检测到 Wi-Fi / 热点 IP，请确保手机与电脑处于同一局域网"
-                        }
+                        self.activePort = port
+                        self.isRunning = true
+                        self.lastError = nil
+                        self.updateDetectedEndpoints(port: port)
+                    case .waiting(let err):
+                        self.lastError = "本地端口等待中：\(err.localizedDescription)"
+                        self.statusText = "正在等待本地网络就绪..."
                     case .failed(let err):
                         self.isRunning = false
                         self.lastError = "本地服务启动失败：\(err.localizedDescription)"
@@ -79,27 +90,120 @@ final class LANWebServer {
 
             self.listener = nwListener
             nwListener.start(queue: queue)
+            startBonjourPermissionProbe()
         } catch {
             self.lastError = "无法启动本地 HTTP 服务：\(error.localizedDescription)"
         }
     }
 
+    func refreshNetwork() {
+        guard let ctx = modelContext else { return }
+        let highlighted = highlightedItemID
+        stop()
+        start(modelContext: ctx, highlightedItemID: highlighted)
+    }
+
+    func selectEndpoint(_ url: String) {
+        selectedEndpointURL = url
+        serverURLString = url
+        qrImage = Self.makeQRCode(for: url)
+    }
+
     func stop() {
         listener?.cancel()
         listener = nil
+        bonjourProbe?.cancel()
+        bonjourProbe = nil
+        queue.async { [weak self] in
+            guard let self else { return }
+            for (_, conn) in self.activeConnections {
+                conn.cancel()
+            }
+            self.activeConnections.removeAll()
+        }
         isRunning = false
         serverURLString = nil
+        selectedEndpointURL = nil
+        availableEndpoints = []
         qrImage = nil
         statusText = ""
     }
 
-    private nonisolated func acceptConnection(_ connection: NWConnection) {
-        connection.start(queue: queue)
-        receiveHTTPRequest(on: connection, buffer: Data())
+    private func startBonjourPermissionProbe() {
+        bonjourProbe?.cancel()
+        bonjourProbe = nil
+
+        let params = NWParameters.tcp
+        params.allowLocalEndpointReuse = true
+        guard let probe = try? NWListener(using: params) else { return }
+        probe.service = NWListener.Service(name: UIDevice.current.name, type: "_recallglass._tcp")
+        probe.newConnectionHandler = { conn in
+            conn.cancel()
+        }
+        probe.stateUpdateHandler = { [weak self] state in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    self.localNetworkPermissionDenied = false
+                case .waiting(let err), .failed(let err):
+                    if Self.isLocalNetworkDeniedError(err) {
+                        self.localNetworkPermissionDenied = true
+                    }
+                default:
+                    break
+                }
+            }
+        }
+        self.bonjourProbe = probe
+        probe.start(queue: queue)
     }
 
-    private nonisolated func receiveHTTPRequest(on connection: NWConnection, buffer: Data) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+    private func updateDetectedEndpoints(port: UInt16) {
+        let detected = Self.detectEndpoints(port: port)
+        availableEndpoints = detected
+
+        let preferred: LANEndpoint?
+        if let current = selectedEndpointURL,
+           let match = detected.first(where: { $0.url == current }) {
+            preferred = match
+        } else {
+            preferred = detected.first
+        }
+
+        if let preferred {
+            selectEndpoint(preferred.url)
+            let hasLANIP = detected.contains { $0.id != "usb-tunnel" }
+            if hasLANIP {
+                statusText = "服务已就绪，电脑浏览器打开下方地址或扫码即可互传"
+            } else {
+                statusText = "未检测到 Wi-Fi / 热点 IP，当前可通过 USB 隧道直连或开启个人热点"
+            }
+        }
+    }
+
+    private nonisolated func acceptConnection(_ connection: NWConnection) {
+        let connID = ObjectIdentifier(connection)
+        activeConnections[connID] = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .failed, .cancelled:
+                self?.activeConnections.removeValue(forKey: connID)
+            default:
+                break
+            }
+        }
+        connection.start(queue: queue)
+        receiveHTTPRequest(on: connection, connID: connID, buffer: Data(), sentContinue: false)
+    }
+
+    private nonisolated func receiveHTTPRequest(
+        on connection: NWConnection,
+        connID: ObjectIdentifier,
+        buffer: Data,
+        sentContinue: Bool
+    ) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 262_144) { [weak self] data, _, isComplete, error in
             guard let self else {
                 connection.cancel()
                 return
@@ -109,26 +213,57 @@ final class LANWebServer {
                 accumulated.append(data)
             }
 
+            if !sentContinue && Self.needsExpectContinue(in: accumulated) {
+                let contData = Data("HTTP/1.1 100 Continue\r\n\r\n".utf8)
+                connection.send(content: contData, completion: .contentProcessed { _ in })
+                self.receiveHTTPRequest(on: connection, connID: connID, buffer: accumulated, sentContinue: true)
+                return
+            }
+
             if let parsed = Self.tryParseHTTPRequest(from: accumulated) {
                 Task {
-                    let responseData = await self.handleRequest(method: parsed.method, path: parsed.path, body: parsed.body)
-                    connection.send(content: responseData, completion: .contentProcessed { _ in
-                        connection.cancel()
-                    })
+                    let responseData = await self.handleRequest(
+                        method: parsed.method,
+                        path: parsed.path,
+                        headers: parsed.headers,
+                        body: parsed.body
+                    )
+                    self.queue.async { [weak self] in
+                        connection.send(
+                            content: responseData,
+                            contentContext: .finalMessage,
+                            isComplete: true,
+                            completion: .contentProcessed { _ in
+                                self?.queue.asyncAfter(deadline: .now() + 0.45) {
+                                    self?.activeConnections.removeValue(forKey: connID)?.cancel()
+                                }
+                            }
+                        )
+                    }
                 }
                 return
             }
 
-            if isComplete || error != nil || accumulated.count > 2_000_000 {
-                connection.cancel()
+            if isComplete || error != nil || accumulated.count > 50_000_000 {
+                self.activeConnections.removeValue(forKey: connID)?.cancel()
                 return
             }
 
-            self.receiveHTTPRequest(on: connection, buffer: accumulated)
+            self.receiveHTTPRequest(on: connection, connID: connID, buffer: accumulated, sentContinue: sentContinue)
         }
     }
 
-    private nonisolated static func tryParseHTTPRequest(from data: Data) -> (method: String, path: String, body: Data)? {
+    private nonisolated static func needsExpectContinue(in data: Data) -> Bool {
+        let separator = Data("\r\n\r\n".utf8)
+        guard let headerEnd = data.range(of: separator) else { return false }
+        let headerData = data[..<headerEnd.lowerBound]
+        guard let headerStr = String(data: headerData, encoding: .utf8) else { return false }
+        return headerStr.lowercased().contains("expect: 100-continue")
+    }
+
+    private nonisolated static func tryParseHTTPRequest(
+        from data: Data
+    ) -> (method: String, path: String, headers: [String: String], body: Data)? {
         let separator = Data("\r\n\r\n".utf8)
         guard let headerEnd = data.range(of: separator) else { return nil }
         let headerData = data[..<headerEnd.lowerBound]
@@ -140,14 +275,19 @@ final class LANWebServer {
         guard parts.count >= 2 else { return nil }
         let method = String(parts[0]).uppercased()
         let rawTarget = String(parts[1])
-        let path = rawTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawTarget
+        let rawPath = rawTarget.split(separator: "?", maxSplits: 1).first.map(String.init) ?? rawTarget
+        let path = rawPath.removingPercentEncoding ?? rawPath
 
+        var headers: [String: String] = [:]
         var contentLength = 0
         for line in lines.dropFirst() {
-            let lower = line.lowercased()
-            if lower.hasPrefix("content-length:") {
-                let valStr = line.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)
-                contentLength = Int(valStr) ?? 0
+            if let colonIdx = line.firstIndex(of: ":") {
+                let k = line[..<colonIdx].trimmingCharacters(in: .whitespaces).lowercased()
+                let v = line[line.index(after: colonIdx)...].trimmingCharacters(in: .whitespaces)
+                headers[k] = v
+                if k == "content-length" {
+                    contentLength = Int(v) ?? 0
+                }
             }
         }
 
@@ -157,10 +297,17 @@ final class LANWebServer {
 
         let bodyEnd = min(data.count, bodyStart + contentLength)
         let body = data.subdata(in: bodyStart..<bodyEnd)
-        return (method, path, body)
+        return (method, path, headers, body)
     }
 
-    private func handleRequest(method: String, path: String, body: Data) async -> Data {
+    private func handleRequest(
+        method: String,
+        path: String,
+        headers: [String: String],
+        body: Data
+    ) async -> Data {
+        requestCount += 1
+
         if method == "OPTIONS" {
             return Self.httpResponse(status: "204 No Content", contentType: "text/plain", body: Data())
         }
@@ -173,9 +320,25 @@ final class LANWebServer {
             )
         }
 
+        if method == "GET" && path == "/api/ping" {
+            let json = #"{"ok":true,"port":\#(activePort)}"#
+            return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: Data(json.utf8))
+        }
+
         if method == "GET" && path == "/api/items" {
             let payload = buildItemsJSON()
             return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: payload)
+        }
+
+        if method == "GET" && path == "/api/export-backup" {
+            let backup = buildFullBackupJSON()
+            let stamp = Date().formatted(.iso8601.year().month().day())
+            return Self.httpResponse(
+                status: "200 OK",
+                contentType: "application/json; charset=utf-8",
+                extraHeaders: ["Content-Disposition": "attachment; filename=\"RecallBackup-\(stamp).json\""],
+                body: backup
+            )
         }
 
         if method == "GET" && path.hasPrefix("/api/item/") && path.hasSuffix("/markdown") {
@@ -217,6 +380,10 @@ final class LANWebServer {
             return handlePushLink(body: body)
         }
 
+        if method == "POST" && path == "/api/upload-file" {
+            return await handleUploadFile(headers: headers, body: body)
+        }
+
         return Self.httpResponse(status: "404 Not Found", contentType: "text/plain; charset=utf-8", body: Data("Not Found".utf8))
     }
 
@@ -239,6 +406,36 @@ final class LANWebServer {
         let respObj: [String: Any] = ["ok": true, "url": url.absoluteString]
         let respData = (try? JSONSerialization.data(withJSONObject: respObj)) ?? Data(#"{"ok":true}"#.utf8)
         return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: respData)
+    }
+
+    private func handleUploadFile(headers: [String: String], body: Data) async -> Data {
+        guard !body.isEmpty else {
+            let err = #"{"ok":false,"error":"上传文件为空"}"#
+            return Self.httpResponse(status: "400 Bad Request", contentType: "application/json; charset=utf-8", body: Data(err.utf8))
+        }
+        guard let ctx = modelContext else {
+            let err = #"{"ok":false,"error":"手机端数据库未就绪"}"#
+            return Self.httpResponse(status: "500 Internal Server Error", contentType: "application/json; charset=utf-8", body: Data(err.utf8))
+        }
+
+        let rawHeaderName = headers["x-filename"] ?? "upload.dat"
+        let filename = rawHeaderName.removingPercentEncoding ?? rawHeaderName
+
+        do {
+            let summary = try await WiredTransferManager.shared.importUploadedData(
+                data: body,
+                filename: filename,
+                modelContext: ctx
+            )
+            statusText = "已接收电脑上传文件：\(summary)"
+            let respObj: [String: Any] = ["ok": true, "message": summary]
+            let respData = (try? JSONSerialization.data(withJSONObject: respObj)) ?? Data(#"{"ok":true}"#.utf8)
+            return Self.httpResponse(status: "200 OK", contentType: "application/json; charset=utf-8", body: respData)
+        } catch {
+            let respObj: [String: Any] = ["ok": false, "error": error.localizedDescription]
+            let respData = (try? JSONSerialization.data(withJSONObject: respObj)) ?? Data(#"{"ok":false}"#.utf8)
+            return Self.httpResponse(status: "400 Bad Request", contentType: "application/json; charset=utf-8", body: respData)
+        }
     }
 
     private func buildItemsJSON() -> Data {
@@ -305,69 +502,59 @@ final class LANWebServer {
         return (try? JSONSerialization.data(withJSONObject: payload)) ?? Data(#"{"items":[]}"#.utf8)
     }
 
+    private func buildFullBackupJSON() -> Data {
+        guard let ctx = modelContext else { return Data("{}".utf8) }
+        let items = (try? ctx.fetch(FetchDescriptor<CollectedItem>(sortBy: [SortDescriptor(\.createdAt, order: .reverse)]))) ?? []
+        let folders = (try? ctx.fetch(FetchDescriptor<CollectionFolder>(sortBy: [SortDescriptor(\.sortOrder)]))) ?? []
+
+        let folderBackups = folders.map {
+            RecallBackupDocument.FolderBackup(
+                id: $0.id,
+                name: $0.name,
+                iconName: $0.iconName,
+                colorHex: $0.colorHex,
+                sortOrder: $0.sortOrder
+            )
+        }
+        let itemBackups = items.map {
+            RecallBackupDocument.ItemBackup(
+                id: $0.id,
+                sourceURL: $0.sourceURL,
+                canonicalURL: $0.canonicalURL,
+                platformRaw: $0.platformRaw,
+                externalID: $0.externalID,
+                title: $0.title,
+                bodyText: $0.bodyText,
+                authorName: $0.authorName,
+                authorHandle: $0.authorHandle,
+                coverRemoteURL: $0.coverRemoteURL,
+                coverWidth: $0.coverWidth,
+                coverHeight: $0.coverHeight,
+                bgmTitle: $0.bgmTitle,
+                bgmAuthor: $0.bgmAuthor,
+                bgmRemoteURL: $0.bgmRemoteURL,
+                folderID: $0.folderID,
+                personalNote: $0.personalNote,
+                isPinned: $0.isPinned,
+                extractionSource: $0.extractionSource,
+                createdAt: $0.createdAt,
+                publishedAt: $0.publishedAt,
+                mediaItems: $0.mediaItems,
+                hashtags: $0.hashtags,
+                highlights: $0.highlights,
+                quotedPost: $0.quotedPost,
+                aiMessages: $0.aiMessages
+            )
+        }
+        let doc = RecallBackupDocument(exportedAt: Date(), folders: folderBackups, items: itemBackups)
+        return (try? JSONEncoder().encode(doc)) ?? Data("{}".utf8)
+    }
+
     private func buildMarkdown(for id: UUID) -> (filename: String, markdown: String)? {
         guard let ctx = modelContext else { return nil }
         let desc = FetchDescriptor<CollectedItem>()
         guard let item = ((try? ctx.fetch(desc)) ?? []).first(where: { $0.id == id }) else { return nil }
-
-        var lines: [String] = []
-        lines.append("---")
-        lines.append("title: \"\(item.title.replacingOccurrences(of: "\"", with: "\\\""))\"")
-        lines.append("platform: \(item.platform.displayName)")
-        lines.append("author: \"\(item.authorName.replacingOccurrences(of: "\"", with: "\\\""))\"")
-        lines.append("source: \(item.canonicalURL.isEmpty ? item.sourceURL : item.canonicalURL)")
-        lines.append("created: \(item.createdAt.formatted(.iso8601))")
-        if !item.hashtags.isEmpty {
-            lines.append("tags: [\(item.hashtags.joined(separator: ", "))]")
-        }
-        lines.append("---")
-        lines.append("")
-        lines.append("# \(item.title)")
-        lines.append("")
-        lines.append("> 来源：\(item.platform.displayName) · 作者：**\(item.authorName)** · [原链接](\(item.canonicalURL.isEmpty ? item.sourceURL : item.canonicalURL))")
-        lines.append("")
-
-        if !item.bodyText.isEmpty {
-            lines.append(item.bodyText)
-            lines.append("")
-        }
-
-        if let quote = item.quotedPost {
-            lines.append("## 引用内容（\(quote.authorName)）")
-            lines.append("> \(quote.text.replacingOccurrences(of: "\n", with: "\n> "))")
-            lines.append("")
-        }
-
-        if !item.personalNote.isEmpty {
-            lines.append("## 个人笔记")
-            lines.append(item.personalNote)
-            lines.append("")
-        }
-
-        if !item.highlights.isEmpty {
-            lines.append("## 高亮摘录")
-            for hl in item.highlights {
-                lines.append("- 「\(hl.quote)」\(hl.note.isEmpty ? "" : " —— \(hl.note)")")
-            }
-            lines.append("")
-        }
-
-        if !item.aiMessages.isEmpty {
-            lines.append("## AI 对话总结")
-            for msg in item.aiMessages {
-                let speaker = msg.role == .user ? "**我**" : "**AI**"
-                lines.append("- \(speaker)：\(msg.content)")
-            }
-            lines.append("")
-        }
-
-        let safeName = item.title
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: "\\", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let finalName = (safeName.isEmpty ? "recall" : String(safeName.prefix(40))) + ".md"
-        return (finalName, lines.joined(separator: "\n"))
+        return WiredTransferManager.buildObsidianMarkdown(for: item)
     }
 
     private nonisolated static func httpResponse(
@@ -382,7 +569,7 @@ final class LANWebServer {
             "Content-Length: \(body.count)",
             "Access-Control-Allow-Origin: *",
             "Access-Control-Allow-Methods: GET, POST, OPTIONS",
-            "Access-Control-Allow-Headers: Content-Type",
+            "Access-Control-Allow-Headers: Content-Type, X-Filename",
             "Connection: close"
         ]
         for (k, v) in extraHeaders {
@@ -399,46 +586,98 @@ final class LANWebServer {
         case "webp": return "image/webp"
         case "png": return "image/png"
         case "gif": return "image/gif"
-        case "mp4", "mov": return "video/mp4"
+        case "heic": return "image/heic"
+        case "mp4", "mov", "m4v": return "video/mp4"
         case "mp3": return "audio/mpeg"
         default: return "application/octet-stream"
         }
     }
 
-    private nonisolated static func localWiFiIPAddress() -> String? {
+    private nonisolated static func isLocalNetworkDeniedError(_ error: NWError) -> Bool {
+        switch error {
+        case .dns(let code):
+            let val = Int32(code)
+            return val == -65570 || val == -65555
+        case .posix(let code):
+            return code == .EACCES || code == .EPERM
+        default:
+            return error.localizedDescription.lowercased().contains("policy")
+        }
+    }
+
+    private nonisolated static func detectEndpoints(port: UInt16) -> [LANEndpoint] {
         var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return nil }
-        defer { freeifaddrs(ifaddr) }
+        var candidates: [(priority: Int, endpoint: LANEndpoint)] = []
+        var seenURLs = Set<String>()
 
-        var fallbackIP: String?
-        for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
-            let interface = ptr.pointee
-            let addrFamily = interface.ifa_addr.pointee.sa_family
-            guard addrFamily == UInt8(AF_INET) else { continue }
-            let flags = Int32(interface.ifa_flags)
-            guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0 else { continue }
+        if getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr {
+            defer { freeifaddrs(ifaddr) }
+            for ptr in sequence(first: firstAddr, next: { $0.pointee.ifa_next }) {
+                let interface = ptr.pointee
+                guard let sa = interface.ifa_addr else { continue }
+                guard sa.pointee.sa_family == UInt8(AF_INET) else { continue }
+                let flags = Int32(interface.ifa_flags)
+                guard (flags & IFF_UP) != 0, (flags & IFF_LOOPBACK) == 0 else { continue }
 
-            let name = String(cString: interface.ifa_name)
-            var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
-            getnameinfo(
-                interface.ifa_addr,
-                socklen_t(interface.ifa_addr.pointee.sa_len),
-                &hostname,
-                socklen_t(hostname.count),
-                nil,
-                0,
-                NI_NUMERICHOST
-            )
-            let ip = String(cString: hostname)
-            if ip.isEmpty || ip.hasPrefix("169.254.") { continue }
-            if name == "en0" || name == "bridge100" {
-                return ip
-            }
-            if fallbackIP == nil {
-                fallbackIP = ip
+                let name = String(cString: interface.ifa_name)
+                if name.hasPrefix("pdp_ip")
+                    || name.hasPrefix("utun")
+                    || name.hasPrefix("ipsec")
+                    || name.hasPrefix("llw")
+                    || name.hasPrefix("awdl")
+                    || name.hasPrefix("anpi") {
+                    continue
+                }
+
+                var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+                getnameinfo(
+                    sa,
+                    socklen_t(sa.pointee.sa_len),
+                    &hostname,
+                    socklen_t(hostname.count),
+                    nil,
+                    0,
+                    NI_NUMERICHOST
+                )
+                let ip = String(cString: hostname)
+                if ip.isEmpty
+                    || ip.hasPrefix("169.254.")
+                    || ip.hasPrefix("198.18.")
+                    || ip.hasPrefix("198.19.") {
+                    continue
+                }
+
+                let url = "http://\(ip):\(port)"
+                guard seenURLs.insert(url).inserted else { continue }
+
+                let label: String
+                let priority: Int
+                if name == "en0" {
+                    label = "Wi-Fi"
+                    priority = 0
+                } else if name == "bridge100" {
+                    label = "个人热点"
+                    priority = 1
+                } else if name.hasPrefix("en") {
+                    label = "有线网卡 (\(name))"
+                    priority = 2
+                } else {
+                    label = "局域网 (\(name))"
+                    priority = 3
+                }
+
+                candidates.append((priority, LANEndpoint(id: name, label: label, url: url)))
             }
         }
-        return fallbackIP
+
+        candidates.sort { $0.priority < $1.priority }
+        var result = candidates.map(\.endpoint)
+        result.append(LANEndpoint(
+            id: "usb-tunnel",
+            label: "USB 线直连（本机隧道）",
+            url: "http://127.0.0.1:\(port)"
+        ))
+        return result
     }
 
     private static func makeQRCode(for string: String) -> UIImage? {
@@ -458,7 +697,7 @@ final class LANWebServer {
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width,initial-scale=1" />
-      <title>recall · 电脑端局域网互传</title>
+      <title>recall · 电脑端互传工作台</title>
       <style>
         :root {
           --bg: #f3f7fa;
@@ -492,7 +731,7 @@ final class LANWebServer {
           background: var(--card); border: 1px solid var(--border); border-radius: 18px;
           padding: 16px; margin-bottom: 16px; backdrop-filter: blur(14px);
         }
-        .row { display: flex; gap: 10px; flex-wrap: wrap; }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
         input[type="text"] {
           flex: 1; min-width: 220px; padding: 10px 14px; border-radius: 999px;
           border: 1px solid var(--border); background: transparent; color: var(--text); font-size: 14px; outline: none;
@@ -503,6 +742,12 @@ final class LANWebServer {
         }
         .btn-primary { background: var(--accent); color: #fff; }
         .btn-ghost { background: rgba(125,125,125,0.12); color: var(--text); }
+        .dropzone {
+          border: 1.5px dashed rgba(8,145,178,0.45); border-radius: 14px; padding: 14px;
+          text-align: center; cursor: pointer; font-size: 13px; color: var(--muted);
+          transition: background 0.15s ease;
+        }
+        .dropzone.dragover { background: rgba(8,145,178,0.1); color: var(--text); }
         .chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
         .chip { padding: 5px 12px; border-radius: 999px; font-size: 12px; background: rgba(125,125,125,0.12); color: var(--text); border: none; cursor: pointer; }
         .chip.active { background: var(--accent); color: #fff; }
@@ -522,17 +767,20 @@ final class LANWebServer {
         .media-thumbs { display: flex; gap: 6px; flex-wrap: wrap; }
         .media-thumbs a img, .media-thumbs a video { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--border); }
         .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: auto; padding-top: 6px; }
-        #pushStatus { font-size: 12px; color: var(--accent); margin-top: 8px; min-height: 16px; }
+        #pushStatus, #uploadStatus { font-size: 12px; color: var(--accent); margin-top: 8px; min-height: 16px; }
       </style>
     </head>
     <body>
       <div class="wrap">
         <header>
           <div>
-            <h1>recall · 局域网工作台</h1>
-            <div class="sub">手机 ↔ 电脑直接互传收藏、媒体原图与 Obsidian Markdown</div>
+            <h1>recall · 电脑互传工作台</h1>
+            <div class="sub">手机 ↔ 电脑直接互传收藏、原图视频、Obsidian Markdown 与文件导入</div>
           </div>
-          <button class="btn-ghost" onclick="loadItems()">刷新列表</button>
+          <div class="row">
+            <a class="btn btn-ghost" href="/api/export-backup" download>下载整库 JSON 备份</a>
+            <button class="btn-ghost" onclick="loadItems()">刷新列表</button>
+          </div>
         </header>
 
         <div class="panel">
@@ -542,6 +790,15 @@ final class LANWebServer {
             <button class="btn-primary" onclick="pushLink()">发送到手机</button>
           </div>
           <div id="pushStatus"></div>
+        </div>
+
+        <div class="panel">
+          <div style="font-weight:600;font-size:14px;margin-bottom:8px;">从电脑上传文件导入手机（.recallpkg / .json / .txt / .md / 图片 / 视频）</div>
+          <div id="dropzone" class="dropzone" onclick="document.getElementById('fileUploadInput').click()">
+            点击选择文件或直接拖拽到此区域上传到手机收藏夹
+            <input id="fileUploadInput" type="file" multiple style="display:none" onchange="uploadFiles(this.files)" />
+          </div>
+          <div id="uploadStatus"></div>
         </div>
 
         <div class="panel">
@@ -556,6 +813,37 @@ final class LANWebServer {
 
       <script>
         let state = { highlightedID: '', items: [], platform: '全部' };
+
+        const dz = document.getElementById('dropzone');
+        dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+        dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+        dz.addEventListener('drop', e => {
+          e.preventDefault();
+          dz.classList.remove('dragover');
+          if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
+        });
+
+        async function uploadFiles(fileList) {
+          const files = Array.from(fileList || []);
+          if (!files.length) return;
+          const status = document.getElementById('uploadStatus');
+          for (let i = 0; i < files.length; i++) {
+            const f = files[i];
+            status.textContent = `正在上传 (${i + 1}/${files.length})：${f.name}...`;
+            try {
+              const res = await fetch('/api/upload-file', {
+                method: 'POST',
+                headers: { 'X-Filename': encodeURIComponent(f.name) },
+                body: f
+              });
+              const data = await res.json();
+              status.textContent = data.ok ? `成功：${data.message}` : `失败：${data.error}`;
+            } catch (e) {
+              status.textContent = '上传出错：' + e.message;
+            }
+          }
+          setTimeout(loadItems, 1200);
+        }
 
         async function loadItems() {
           const res = await fetch('/api/items');

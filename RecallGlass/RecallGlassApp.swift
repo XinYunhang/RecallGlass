@@ -10,6 +10,7 @@ struct RecallGlassApp: App {
     let modelContainer: ModelContainer
 
     init() {
+        WiredTransferManager.shared.ensureDirectoriesExist()
         let schema = Schema([
             CollectedItem.self,
             CollectionFolder.self
