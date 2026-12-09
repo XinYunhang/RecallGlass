@@ -173,7 +173,7 @@ struct LANTransferView: View {
                         systemImage: webServer.requestCount > 0 ? "checkmark.circle.fill" : "dot.radiowaves.left.and.right"
                     )
                     .font(.caption)
-                    .foregroundStyle(webServer.requestCount > 0 ? .green : .secondary)
+                    .foregroundStyle(webServer.requestCount > 0 ? AnyShapeStyle(Color.green) : AnyShapeStyle(.secondary))
                     Spacer()
                     Button("刷新网络") {
                         webServer.refreshNetwork()
@@ -270,7 +270,7 @@ struct LANTransferView: View {
                 HStack(spacing: 14) {
                     Label("待导入 Inbox：\(wired.pendingInboxFiles.count) 个", systemImage: "tray.and.arrow.down")
                         .font(.caption)
-                        .foregroundStyle(wired.pendingInboxFiles.isEmpty ? .secondary : .cyan)
+                        .foregroundStyle(wired.pendingInboxFiles.isEmpty ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color.cyan))
                     Label("已导出 Export：\(wired.exportedEntries.count) 项", systemImage: "tray.and.arrow.up")
                         .font(.caption)
                         .foregroundStyle(.secondary)

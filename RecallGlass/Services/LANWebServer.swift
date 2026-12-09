@@ -35,7 +35,11 @@ final class LANWebServer {
     private var bonjourProbe: NWListener?
     private var modelContext: ModelContext?
     private let queue = DispatchQueue(label: "recall.lan.webserver", qos: .userInitiated)
-    private nonisolated(unsafe) var activeConnections: [ObjectIdentifier: NWConnection] = [:]
+    private let connectionStore = ConnectionStore()
+
+    private final class ConnectionStore: @unchecked Sendable {
+        var items: [ObjectIdentifier: NWConnection] = [:]
+    }
 
     private init() {}
 
@@ -114,12 +118,11 @@ final class LANWebServer {
         listener = nil
         bonjourProbe?.cancel()
         bonjourProbe = nil
-        queue.async { [weak self] in
-            guard let self else { return }
-            for (_, conn) in self.activeConnections {
+        queue.async { [connectionStore] in
+            for (_, conn) in connectionStore.items {
                 conn.cancel()
             }
-            self.activeConnections.removeAll()
+            connectionStore.items.removeAll()
         }
         isRunning = false
         serverURLString = nil
@@ -184,11 +187,12 @@ final class LANWebServer {
 
     private nonisolated func acceptConnection(_ connection: NWConnection) {
         let connID = ObjectIdentifier(connection)
-        activeConnections[connID] = connection
-        connection.stateUpdateHandler = { [weak self] state in
+        let store = connectionStore
+        store.items[connID] = connection
+        connection.stateUpdateHandler = { state in
             switch state {
             case .failed, .cancelled:
-                self?.activeConnections.removeValue(forKey: connID)
+                store.items.removeValue(forKey: connID)
             default:
                 break
             }
@@ -221,6 +225,7 @@ final class LANWebServer {
             }
 
             if let parsed = Self.tryParseHTTPRequest(from: accumulated) {
+                let store = self.connectionStore
                 Task {
                     let responseData = await self.handleRequest(
                         method: parsed.method,
@@ -228,14 +233,14 @@ final class LANWebServer {
                         headers: parsed.headers,
                         body: parsed.body
                     )
-                    self.queue.async { [weak self] in
+                    self.queue.async {
                         connection.send(
                             content: responseData,
                             contentContext: .finalMessage,
                             isComplete: true,
                             completion: .contentProcessed { _ in
-                                self?.queue.asyncAfter(deadline: .now() + 0.45) {
-                                    self?.activeConnections.removeValue(forKey: connID)?.cancel()
+                                self.queue.asyncAfter(deadline: .now() + 0.45) {
+                                    store.items.removeValue(forKey: connID)?.cancel()
                                 }
                             }
                         )
@@ -245,7 +250,7 @@ final class LANWebServer {
             }
 
             if isComplete || error != nil || accumulated.count > 50_000_000 {
-                self.activeConnections.removeValue(forKey: connID)?.cancel()
+                self.connectionStore.items.removeValue(forKey: connID)?.cancel()
                 return
             }
 
