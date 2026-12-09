@@ -45,13 +45,30 @@ struct CollectionsDrawerView: View {
                 }
 
                 Section {
-                    ForEach(folders) { folder in
-                        filterRow(
-                            title: folder.name,
-                            icon: folder.iconName,
-                            count: allItems.filter { $0.folderID == folder.id }.count,
-                            filter: .folder(folder.id)
-                        )
+                    ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
+                        let theme = BauhausPocketTheme.resolve(colorHex: folder.colorHex, fallbackIndex: index)
+                        Button {
+                            activeFilter = .folder(folder.id)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 10) {
+                                Circle()
+                                    .fill(theme.topColor)
+                                    .frame(width: 10, height: 10)
+                                Text(folder.name)
+                                    .foregroundStyle(.primary)
+                                Spacer()
+                                Text("\(allItems.filter { $0.folderID == folder.id }.count)")
+                                    .font(.subheadline.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                if activeFilter == .folder(folder.id) {
+                                    Image(systemName: "checkmark")
+                                        .font(.caption.bold())
+                                        .foregroundStyle(Color.accentColor)
+                                }
+                            }
+                        }
+                        .listRowBackground(Color.primary.opacity(0.05))
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) {
                                 deleteFolder(folder)
@@ -101,7 +118,11 @@ struct CollectionsDrawerView: View {
                 Button("创建") {
                     let trimmed = newFolderName.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !trimmed.isEmpty else { return }
-                    let folder = CollectionFolder(name: trimmed, sortOrder: folders.count)
+                    let folder = CollectionFolder(
+                        name: trimmed,
+                        colorHex: BauhausPocketTheme.allCases[folders.count % BauhausPocketTheme.allCases.count].storageHex,
+                        sortOrder: folders.count
+                    )
                     modelContext.insert(folder)
                     try? modelContext.save()
                 }
