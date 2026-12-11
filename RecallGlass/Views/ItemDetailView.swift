@@ -10,12 +10,14 @@ struct ItemDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Query(sort: \CollectionFolder.sortOrder) private var folders: [CollectionFolder]
 
+    @State private var chatController = ItemChatController()
+    @State private var heroIndex = 0
     @State private var showNoteEditor = false
     @State private var noteDraft = ""
     @State private var showHighlightSheet = false
     @State private var highlightQuote = ""
     @State private var highlightNote = ""
-    @State private var highlightColor = "#38BDF8"
+    @State private var highlightColor = "#EE642E"
     @State private var lightboxIndex: Int?
     @State private var isSavingMedia = false
     @State private var toastMessage: String?
@@ -24,125 +26,98 @@ struct ItemDetailView: View {
     @State private var showSettings = false
     @State private var showLANTransfer = false
 
-    private let highlightPalette = ["#38BDF8", "#34D399", "#FBBF24", "#F472B6", "#A78BFA"]
+    private let highlightPalette = ["#EE642E", "#295BF0", "#BAD83E", "#F0B429", "#14171B"]
+
+    private var hasHeroMedia: Bool {
+        !item.mediaItems.isEmpty
+    }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            LiquidHeaderBackdrop()
+        ZStack(alignment: .top) {
+            SwissEditorialPalette.canvas
+                .ignoresSafeArea()
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    authorHeader
-
-                    reformattedBodySection
-
-                    if !item.hashtags.isEmpty {
-                        hashtagFlowSection
+                VStack(alignment: .leading, spacing: 0) {
+                    if hasHeroMedia {
+                        fullBleedHeroSection
+                    } else {
+                        Color.clear.frame(height: 62)
                     }
 
-                    if let quote = item.quotedPost {
-                        quotedPostCard(quote)
-                    }
+                    // Image 1 Pure Swiss Editorial Canvas (directly on paper, zero nested gray boxes around prose)
+                    VStack(alignment: .leading, spacing: 16) {
+                        editorialHeadlineSection
 
-                    if let bgmTitle = item.bgmTitle, !bgmTitle.isEmpty, hasBGM {
-                        bgmPill(title: bgmTitle, author: item.bgmAuthor)
-                    }
+                        if !item.bodyText.isEmpty {
+                            Text(item.bodyText)
+                                .font(.system(size: 16, weight: .regular))
+                                .lineSpacing(6.5)
+                                .foregroundStyle(.primary.opacity(0.92))
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
 
-                    if !item.mediaItems.isEmpty {
-                        mediaStackSection
-                    }
+                        if let quote = item.quotedPost {
+                            editorialCalloutBlock(
+                                title: "\(quote.authorName)\(quote.authorHandle.isEmpty ? "" : " @\(quote.authorHandle)")",
+                                text: quote.text
+                            )
+                        }
 
-                    notesAndHighlightsSection
+                        if !item.highlights.isEmpty {
+                            highlightsSection
+                        }
 
-                    ItemChatSectionView(item: item) {
-                        showSettings = true
+                        personalNoteSection
+
+                        if !item.hashtags.isEmpty {
+                            hashtagFlowSection
+                        }
+
+                        if let bgmTitle = item.bgmTitle, !bgmTitle.isEmpty, hasBGM {
+                            bgmPill(title: bgmTitle, author: item.bgmAuthor)
+                        }
+
+                        Divider()
+                            .overlay(SwissEditorialPalette.hairline)
+                            .padding(.top, 2)
+
+                        ItemChatSectionView(item: item, controller: chatController) {
+                            showSettings = true
+                        }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.top, hasHeroMedia ? 20 : 12)
+                    .padding(.bottom, 28)
                 }
-                .padding(.horizontal, 18)
-                .padding(.top, 12)
-                .padding(.bottom, 44)
             }
+            .ignoresSafeArea(edges: hasHeroMedia ? .top : [])
+            .scrollDismissesKeyboard(.interactively)
+
+            // Floating translucent Liquid Glass Back & LIVE/Action bar over hero or canvas
+            floatingTopChrome
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
 
             if let toastMessage {
-                Text(toastMessage)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.primary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .glassEffect(.regular, in: Capsule())
-                    .padding(.bottom, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                VStack {
+                    Spacer()
+                    Text(toastMessage)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .glassEffect(.regular, in: Capsule())
+                        .padding(.bottom, 76)
+                }
+                .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    item.isPinned.toggle()
-                    try? modelContext.save()
-                } label: {
-                    Image(systemName: item.isPinned ? "pin.fill" : "pin")
-                }
-
-                Menu {
-                    Menu("归类到收藏夹") {
-                        Button("未分类") {
-                            item.folderID = nil
-                            try? modelContext.save()
-                        }
-                        ForEach(folders) { folder in
-                            Button {
-                                item.folderID = folder.id
-                                try? modelContext.save()
-                            } label: {
-                                Label(folder.name, systemImage: folder.iconName)
-                            }
-                        }
-                    }
-
-                    if !item.mediaItems.isEmpty {
-                        Button {
-                            Task { await saveAllMediaToPhotos() }
-                        } label: {
-                            Label("保存全部媒体到相册", systemImage: "square.and.arrow.down.on.square")
-                        }
-                    }
-
-                    Button {
-                        Task { await refreshItemMedia() }
-                    } label: {
-                        Label("重新提取媒体（补全实况/视频）", systemImage: "arrow.clockwise")
-                    }
-
-                    Button {
-                        showLANTransfer = true
-                    } label: {
-                        Label("局域网发送给附近设备", systemImage: "wifi.circle")
-                    }
-
-                    Button {
-                        UIPasteboard.general.string = item.sourceURL
-                        showToast("已复制原链接")
-                    } label: {
-                        Label("复制原链接", systemImage: "link")
-                    }
-
-                    if let url = URL(string: item.canonicalURL) ?? URL(string: item.sourceURL) {
-                        Link(destination: url) {
-                            Label("在浏览器打开原文", systemImage: "safari")
-                        }
-                    }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        deleteItem()
-                    } label: {
-                        Label("删除此收藏", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                }
+        .toolbar(.hidden, for: .navigationBar)
+        .safeAreaInset(edge: .bottom) {
+            ItemChatInputDock(item: item, controller: chatController) {
+                showSettings = true
             }
         }
         .fullScreenCover(isPresented: Binding(
@@ -169,76 +144,350 @@ struct ItemDetailView: View {
         }
     }
 
-    private var authorHeader: some View {
-        HStack(spacing: 11) {
-            CachedLocalImage(
-                localPath: item.authorAvatarLocalPath,
-                remoteURL: item.authorAvatarRemoteURL,
-                contentMode: .fill
-            )
-            .frame(width: 42, height: 42)
-            .clipShape(Circle())
-            .overlay(Circle().strokeBorder(.primary.opacity(0.08), lineWidth: 0.5))
+    // MARK: - Image 1 Edge-to-Edge Full-Bleed Hero Media
 
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(item.authorName)
-                        .font(.system(size: 15.5, weight: .semibold))
-                        .lineLimit(1)
-                    PlatformBadge(platform: item.platform)
-                }
-
-                HStack(spacing: 6) {
-                    if !item.authorHandle.isEmpty {
-                        Text("@\(item.authorHandle)")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    if let pub = item.publishedAt {
-                        Text("· \(pub.formatted(date: .abbreviated, time: .omitted))")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.secondary)
-                    }
-                    Text("· \(item.extractionSource)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.tertiary)
+    private var fullBleedHeroSection: some View {
+        ZStack(alignment: .bottomTrailing) {
+            TabView(selection: $heroIndex) {
+                ForEach(Array(item.mediaItems.enumerated()), id: \.element.id) { idx, asset in
+                    heroSlide(asset: asset, index: idx)
+                        .tag(idx)
                 }
             }
+            .tabViewStyle(.page(indexDisplayMode: item.mediaItems.count > 1 ? .automatic : .never))
+            .frame(height: 360)
+            .clipped()
 
-            Spacer()
+            // Subtle bottom media indicator if multiple items
+            if item.mediaItems.count > 1 {
+                Text("\(heroIndex + 1) / \(item.mediaItems.count)")
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 12)
+            }
         }
-        .padding(14)
-        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
-        )
     }
 
-    private var reformattedBodySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if !item.title.isEmpty {
-                Text(item.title)
-                    .font(.system(size: 20, weight: .bold))
-                    .tracking(-0.3)
-                    .textSelection(.enabled)
+    @ViewBuilder
+    private func heroSlide(asset: MediaAsset, index: Int) -> some View {
+        switch asset.kind {
+        case .staticImage:
+            CachedLocalImage(
+                localPath: asset.localImagePath,
+                remoteURL: asset.remoteImageURL,
+                contentMode: .fill,
+                maxPixelSize: 1600
+            )
+            .frame(maxWidth: .infinity, maxHeight: 360)
+            .clipped()
+            .contentShape(Rectangle())
+            .onTapGesture {
+                lightboxIndex = index
             }
 
-            if !item.bodyText.isEmpty {
-                Text(item.bodyText)
-                    .font(.system(size: 16, weight: .regular))
-                    .lineSpacing(6)
-                    .foregroundStyle(.primary)
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        case .livePhoto:
+            LivePhotoMediaView(
+                asset: asset,
+                showOverlayControls: false,
+                onSaveLivePhoto: { liveAsset in
+                    Task { await saveSingleAsset(liveAsset) }
+                },
+                onOpenLightbox: {
+                    lightboxIndex = index
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: 360)
+            .clipped()
+
+        case .video:
+            VideoMediaView(
+                asset: asset,
+                onSaveVideo: { vidAsset in
+                    Task { await saveSingleAsset(vidAsset) }
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: 360)
+            .clipped()
+        }
+    }
+
+    // MARK: - Image 1 Floating Glass Chrome (`<` + `LIVE` + `...`)
+
+    private var floatingTopChrome: some View {
+        let currentAsset = item.mediaItems.indices.contains(heroIndex) ? item.mediaItems[heroIndex] : item.mediaItems.first
+        return GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 8) {
+                Button {
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(hasHeroMedia ? .white : .primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .glassEffect(
+                            hasHeroMedia ? .regular.tint(.black.opacity(0.28)).interactive() : .regular.interactive(),
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                if let currentAsset, currentAsset.kind == .livePhoto {
+                    Button {
+                        lightboxIndex = heroIndex
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "livephoto")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("LIVE")
+                                .font(.system(size: 11, weight: .bold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .frame(height: 36)
+                        .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Menu {
+                    Button {
+                        item.isPinned.toggle()
+                        try? modelContext.save()
+                    } label: {
+                        Label(item.isPinned ? "取消置顶" : "置顶卡片", systemImage: item.isPinned ? "pin.slash" : "pin")
+                    }
+
+                    Menu("归类到自定义文件夹") {
+                        Button("未分类（回到主页）") {
+                            item.folderID = nil
+                            try? modelContext.save()
+                        }
+                        ForEach(folders) { folder in
+                            Button {
+                                item.folderID = folder.id
+                                try? modelContext.save()
+                                showToast("已移入「\(folder.name)」")
+                            } label: {
+                                if item.folderID == folder.id {
+                                    Label(folder.name, systemImage: "checkmark")
+                                } else {
+                                    Text(folder.name)
+                                }
+                            }
+                        }
+                    }
+
+                    if !item.mediaItems.isEmpty {
+                        Button {
+                            Task { await saveAllMediaToPhotos() }
+                        } label: {
+                            Label("保存全部媒体到相册", systemImage: "square.and.arrow.down.on.square")
+                        }
+                    }
+
+                    Button {
+                        Task { await refreshItemMedia() }
+                    } label: {
+                        Label("重新提取媒体（补全实况/视频）", systemImage: "arrow.clockwise")
+                    }
+
+                    Button {
+                        showLANTransfer = true
+                    } label: {
+                        Label("互传或导出到电脑", systemImage: "arrow.up.arrow.down")
+                    }
+
+                    Button {
+                        UIPasteboard.general.string = item.sourceURL
+                        showToast("已复制原链接")
+                    } label: {
+                        Label("复制原链接", systemImage: "link")
+                    }
+
+                    if let url = URL(string: item.canonicalURL) ?? URL(string: item.sourceURL) {
+                        Link(destination: url) {
+                            Label("在浏览器打开原文", systemImage: "safari")
+                        }
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        deleteItem()
+                    } label: {
+                        Label("删除此收藏", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(hasHeroMedia ? .white : .primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .glassEffect(
+                            hasHeroMedia ? .regular.tint(.black.opacity(0.28)).interactive() : .regular.interactive(),
+                            in: Circle()
+                        )
+                }
             }
         }
+    }
+
+    // MARK: - Editorial Typography Sections (Image 1)
+
+    private var editorialHeadlineSection: some View {
+        let displayTitle: String = {
+            let trimmed = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+            return item.authorName.isEmpty ? "无标题收藏" : item.authorName
+        }()
+        let dateStr = (item.publishedAt ?? item.createdAt).formatted(date: .abbreviated, time: .omitted)
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(displayTitle)
+                .font(.system(size: 23, weight: .bold))
+                .tracking(-0.4)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+
+            HStack(spacing: 6) {
+                Text("Collected \(dateStr)")
+                Text("·")
+                Text(item.authorName)
+                Text("·")
+                Text(item.platform.displayName)
+            }
+            .font(.system(size: 13, weight: .regular))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
+    }
+
+    private func editorialCalloutBlock(title: String, text: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Text(text)
+                .font(.system(size: 16, weight: .semibold))
+                .lineSpacing(4)
+                .foregroundStyle(.primary)
+                .textSelection(.enabled)
+        }
         .padding(16)
-        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
-        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SwissEditorialPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+
+    private var highlightsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(item.highlights) { hl in
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(hl.quote)
+                        .font(.system(size: 15.5, weight: .semibold))
+                        .lineSpacing(3.5)
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                    if !hl.note.isEmpty {
+                        Text(hl.note)
+                            .font(.system(size: 12.5))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(SwissEditorialPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(Color(hex: hl.colorHex))
+                        .frame(width: 3.5)
+                        .padding(.vertical, 10)
+                        .padding(.leading, 6)
+                }
+                .contextMenu {
+                    Button(role: .destructive) {
+                        var current = item.highlights
+                        current.removeAll { $0.id == hl.id }
+                        item.highlights = current
+                        try? modelContext.save()
+                    } label: {
+                        Label("删除高亮", systemImage: "trash")
+                    }
+                }
+            }
+        }
+    }
+
+    private var personalNoteSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if showNoteEditor {
+                TextEditor(text: $noteDraft)
+                    .frame(minHeight: 84)
+                    .padding(10)
+                    .background(SwissEditorialPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                HStack {
+                    Spacer()
+                    Button("取消") { showNoteEditor = false }
+                        .font(.subheadline)
+                    Button("保存笔记") {
+                        item.personalNote = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        try? modelContext.save()
+                        showNoteEditor = false
+                        showToast("已保存笔记")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+            } else {
+                HStack(spacing: 8) {
+                    Button {
+                        noteDraft = item.personalNote
+                        showNoteEditor = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "square.and.pencil")
+                                .font(.caption)
+                            Text(item.personalNote.isEmpty ? "添加笔记" : item.personalNote)
+                                .font(.system(size: 13.5, weight: item.personalNote.isEmpty ? .medium : .regular))
+                                .lineLimit(3)
+                        }
+                        .foregroundStyle(item.personalNote.isEmpty ? .secondary : .primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .frame(maxWidth: item.personalNote.isEmpty ? nil : .infinity, alignment: .leading)
+                        .background(SwissEditorialPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+
+                    if item.personalNote.isEmpty {
+                        Button {
+                            highlightQuote = ""
+                            highlightNote = ""
+                            showHighlightSheet = true
+                        } label: {
+                            HStack(spacing: 4) {
+                                Image(systemName: "highlighter")
+                                    .font(.caption)
+                                Text("摘录高亮")
+                                    .font(.system(size: 13.5, weight: .medium))
+                            }
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(SwissEditorialPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
     }
 
     private var hashtagFlowSection: some View {
@@ -250,44 +499,16 @@ struct ItemDetailView: View {
                         dismiss()
                     } label: {
                         Text("#\(tag)")
-                            .font(.system(size: 13.5, weight: .medium))
+                            .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(SwissEditorialPalette.klein)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(SwissEditorialPalette.klein.opacity(0.10), in: Capsule())
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 5)
+                            .background(SwissEditorialPalette.klein.opacity(0.09), in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
-    }
-
-    private func quotedPostCard(_ quote: QuotedPost) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: "quote.opening")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(quote.authorName)
-                    .font(.system(size: 13, weight: .semibold))
-                if !quote.authorHandle.isEmpty {
-                    Text("@\(quote.authorHandle)")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.secondary)
-                }
-            }
-            Text(quote.text)
-                .font(.system(size: 14))
-                .foregroundStyle(.primary.opacity(0.9))
-                .textSelection(.enabled)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
-        )
     }
 
     private var hasBGM: Bool {
@@ -301,8 +522,8 @@ struct ItemDetailView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: isPlayingBGM ? "pause.circle.fill" : "music.note")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(SwissEditorialPalette.persimmon)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title)
                         .font(.system(size: 13, weight: .medium))
@@ -324,161 +545,6 @@ struct ItemDetailView: View {
             .glassEffect(.regular.interactive(), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
-    }
-
-    private var mediaStackSection: some View {
-        VStack(spacing: 14) {
-            ForEach(Array(item.mediaItems.enumerated()), id: \.element.id) { idx, asset in
-                switch asset.kind {
-                case .staticImage:
-                    ZStack(alignment: .topTrailing) {
-                        CachedLocalImage(
-                            localPath: asset.localImagePath,
-                            remoteURL: asset.remoteImageURL,
-                            contentMode: .fit
-                        )
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .onTapGesture {
-                            lightboxIndex = idx
-                        }
-
-                        Button {
-                            Task { await saveSingleAsset(asset) }
-                        } label: {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 30, height: 30)
-                                .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(10)
-                    }
-
-                case .livePhoto:
-                    LivePhotoMediaView(
-                        asset: asset,
-                        onSaveLivePhoto: { liveAsset in
-                            Task { await saveSingleAsset(liveAsset) }
-                        },
-                        onOpenLightbox: {
-                            lightboxIndex = idx
-                        }
-                    )
-
-                case .video:
-                    VideoMediaView(
-                        asset: asset,
-                        onSaveVideo: { vidAsset in
-                            Task { await saveSingleAsset(vidAsset) }
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    private var notesAndHighlightsSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("笔记与高亮", systemImage: "highlighter")
-                    .font(.system(size: 15, weight: .semibold))
-                Spacer()
-                Button {
-                    highlightQuote = ""
-                    highlightNote = ""
-                    showHighlightSheet = true
-                } label: {
-                    Label("摘录高亮", systemImage: "plus")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-
-            if showNoteEditor {
-                TextEditor(text: $noteDraft)
-                    .frame(minHeight: 88)
-                    .padding(8)
-                    .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                HStack {
-                    Spacer()
-                    Button("取消") { showNoteEditor = false }
-                        .font(.subheadline)
-                    Button("保存笔记") {
-                        item.personalNote = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                        try? modelContext.save()
-                        showNoteEditor = false
-                        showToast("已保存笔记")
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                }
-            } else {
-                Button {
-                    noteDraft = item.personalNote
-                    showNoteEditor = true
-                } label: {
-                    HStack {
-                        Text(item.personalNote.isEmpty ? "点击添加私人想法或复盘笔记..." : item.personalNote)
-                            .font(.system(size: 14))
-                            .foregroundStyle(item.personalNote.isEmpty ? .secondary : .primary)
-                            .multilineTextAlignment(.leading)
-                        Spacer()
-                        Image(systemName: "square.and.pencil")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(12)
-                    .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-            }
-
-            if !item.highlights.isEmpty {
-                ForEach(item.highlights) { hl in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack(alignment: .top, spacing: 8) {
-                            RoundedRectangle(cornerRadius: 2)
-                                .fill(Color(hex: hl.colorHex))
-                                .frame(width: 4)
-                            Text(hl.quote)
-                                .font(.system(size: 14))
-                                .foregroundStyle(.primary)
-                                .textSelection(.enabled)
-                        }
-                        if !hl.note.isEmpty {
-                            Text(hl.note)
-                                .font(.system(size: 12.5))
-                                .foregroundStyle(.secondary)
-                                .padding(.leading, 12)
-                        }
-                    }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(hex: hl.colorHex).opacity(0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .contextMenu {
-                        Button(role: .destructive) {
-                            var current = item.highlights
-                            current.removeAll { $0.id == hl.id }
-                            item.highlights = current
-                            try? modelContext.save()
-                        } label: {
-                            Label("删除高亮", systemImage: "trash")
-                        }
-                    }
-                }
-            }
-        }
-        .padding(16)
-        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
-        )
     }
 
     private var highlightComposerSheet: some View {
@@ -658,11 +724,9 @@ struct ItemDetailView: View {
     }
 
     private func showToast(_ msg: String) {
-        withAnimation(.spring(response: 0.3)) {
-            toastMessage = msg
-        }
+        withAnimation { toastMessage = msg }
         Task {
-            try? await Task.sleep(nanoseconds: 2_300_000_000)
+            try? await Task.sleep(nanoseconds: 2_400_000_000)
             withAnimation {
                 if toastMessage == msg { toastMessage = nil }
             }

@@ -8,6 +8,12 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
     case klein
     case matcha
     case graphite
+    case vermilion
+    case ochre
+    case teal
+    case plum
+    case terracotta
+    case slate
 
     var id: String { rawValue }
 
@@ -17,6 +23,12 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
         case .klein: return "克莱因蓝"
         case .matcha: return "鲜抹茶青"
         case .graphite: return "极夜黑"
+        case .vermilion: return "瑞士朱红"
+        case .ochre: return "包豪斯姜黄"
+        case .teal: return "深湖青"
+        case .plum: return "勃艮第梅紫"
+        case .terracotta: return "陶土焦糖"
+        case .slate: return "建筑冷灰"
         }
     }
 
@@ -26,6 +38,12 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
         case .klein: return "#295BF0"
         case .matcha: return "#BAD83E"
         case .graphite: return "#22272D"
+        case .vermilion: return "#E03A2D"
+        case .ochre: return "#F0B429"
+        case .teal: return "#0E9B8C"
+        case .plum: return "#6D35D9"
+        case .terracotta: return "#C2602D"
+        case .slate: return "#526071"
         }
     }
 
@@ -35,6 +53,12 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
         case .klein: return Color(bauhausHex: 0x295BF0)
         case .matcha: return Color(bauhausHex: 0xBAD83E)
         case .graphite: return Color(bauhausHex: 0x22272D)
+        case .vermilion: return Color(bauhausHex: 0xE03A2D)
+        case .ochre: return Color(bauhausHex: 0xF0B429)
+        case .teal: return Color(bauhausHex: 0x0E9B8C)
+        case .plum: return Color(bauhausHex: 0x6D35D9)
+        case .terracotta: return Color(bauhausHex: 0xC2602D)
+        case .slate: return Color(bauhausHex: 0x526071)
         }
     }
 
@@ -44,6 +68,12 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
         case .klein: return Color(bauhausHex: 0x1E4AD4)
         case .matcha: return Color(bauhausHex: 0xA5C52B)
         case .graphite: return Color(bauhausHex: 0x14171B)
+        case .vermilion: return Color(bauhausHex: 0xC6281E)
+        case .ochre: return Color(bauhausHex: 0xDA9A16)
+        case .teal: return Color(bauhausHex: 0x0A7E72)
+        case .plum: return Color(bauhausHex: 0x5623BA)
+        case .terracotta: return Color(bauhausHex: 0xA54B1D)
+        case .slate: return Color(bauhausHex: 0x3E4A59)
         }
     }
 
@@ -53,36 +83,34 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
         case .klein: return Color(bauhausHex: 0x173BB5)
         case .matcha: return Color(bauhausHex: 0x92B11F)
         case .graphite: return Color(bauhausHex: 0x0E1114)
+        case .vermilion: return Color(bauhausHex: 0xA81E15)
+        case .ochre: return Color(bauhausHex: 0xBD820C)
+        case .teal: return Color(bauhausHex: 0x08655B)
+        case .plum: return Color(bauhausHex: 0x441899)
+        case .terracotta: return Color(bauhausHex: 0x893C14)
+        case .slate: return Color(bauhausHex: 0x2F3946)
         }
     }
 
     var primaryTextColor: Color {
-        self == .matcha ? Color(bauhausHex: 0x14171B) : .white
+        (self == .matcha || self == .ochre) ? Color(bauhausHex: 0x14171B) : .white
     }
 
     var secondaryTextOpacity: Double {
         switch self {
-        case .persimmon: return 0.82
-        case .klein: return 0.80
-        case .matcha: return 0.70
-        case .graphite: return 0.72
+        case .persimmon, .vermilion, .teal, .plum: return 0.84
+        case .klein, .terracotta, .slate: return 0.82
+        case .matcha, .ochre: return 0.72
+        case .graphite: return 0.74
         }
     }
 
     var indexStrokeOpacity: Double {
-        switch self {
-        case .persimmon, .klein: return 0.55
-        case .matcha, .graphite: return 0.45
-        }
+        (self == .matcha || self == .ochre || self == .graphite) ? 0.45 : 0.55
     }
 
     var topHighlightOpacity: Double {
-        switch self {
-        case .persimmon: return 0.36
-        case .klein: return 0.34
-        case .matcha: return 0.52
-        case .graphite: return 0.26
-        }
+        (self == .matcha || self == .ochre) ? 0.50 : (self == .graphite ? 0.26 : 0.34)
     }
 
     var shadowColor: Color {
@@ -91,6 +119,12 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
         case .klein: return Color(red: 26 / 255, green: 64 / 255, blue: 196 / 255)
         case .matcha: return Color(red: 116 / 255, green: 144 / 255, blue: 20 / 255)
         case .graphite: return Color.black
+        case .vermilion: return Color(red: 168 / 255, green: 30 / 255, blue: 21 / 255)
+        case .ochre: return Color(red: 180 / 255, green: 122 / 255, blue: 12 / 255)
+        case .teal: return Color(red: 10 / 255, green: 105 / 255, blue: 95 / 255)
+        case .plum: return Color(red: 78 / 255, green: 28 / 255, blue: 168 / 255)
+        case .terracotta: return Color(red: 145 / 255, green: 62 / 255, blue: 22 / 255)
+        case .slate: return Color(red: 45 / 255, green: 55 / 255, blue: 68 / 255)
         }
     }
 
@@ -100,11 +134,16 @@ enum BauhausPocketTheme: String, CaseIterable, Identifiable {
 
     static func resolve(colorHex: String, fallbackIndex: Int) -> BauhausPocketTheme {
         let normalized = colorHex.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        for theme in allCases {
+            if theme.storageHex.uppercased() == normalized {
+                return theme
+            }
+        }
         switch normalized {
-        case "#EE642E", "#DF511D": return .persimmon
-        case "#295BF0", "#1E4AD4": return .klein
-        case "#BAD83E", "#A5C52B": return .matcha
-        case "#22272D", "#14171B": return .graphite
+        case "#DF511D": return .persimmon
+        case "#1E4AD4": return .klein
+        case "#A5C52B": return .matcha
+        case "#14171B": return .graphite
         default:
             let count = allCases.count
             let idx = ((fallbackIndex % count) + count) % count
@@ -373,7 +412,8 @@ struct BauhausFolderCard: View {
                 CachedLocalImage(
                     localPath: localCover,
                     remoteURL: remoteCover,
-                    contentMode: .fill
+                    contentMode: .fill,
+                    maxPixelSize: 360
                 )
             } else {
                 miniatureSwissTextCard(for: item)
@@ -489,6 +529,203 @@ struct BauhausFolderCard: View {
             }
             .padding(style == .featured ? 16 : 13)
         }
+    }
+}
+
+// MARK: - Image 2 Tabbed Folder Shape & Side-Pull Folder Row Card
+
+struct FolderTabShape: Shape {
+    var cornerRadius: CGFloat = 14
+    var tabHeight: CGFloat = 13
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let r = min(cornerRadius, min(w, h) * 0.16)
+        let tabRight = w * 0.36
+        let stepWidth: CGFloat = 20
+
+        var p = Path()
+        p.move(to: CGPoint(x: r, y: 0))
+        p.addLine(to: CGPoint(x: tabRight, y: 0))
+        p.addCurve(
+            to: CGPoint(x: tabRight + stepWidth, y: tabHeight),
+            control1: CGPoint(x: tabRight + stepWidth * 0.45, y: 0),
+            control2: CGPoint(x: tabRight + stepWidth * 0.55, y: tabHeight)
+        )
+        p.addLine(to: CGPoint(x: w - r, y: tabHeight))
+        p.addQuadCurve(to: CGPoint(x: w, y: tabHeight + r), control: CGPoint(x: w, y: tabHeight))
+        p.addLine(to: CGPoint(x: w, y: h - r))
+        p.addQuadCurve(to: CGPoint(x: w - r, y: h), control: CGPoint(x: w, y: h))
+        p.addLine(to: CGPoint(x: r, y: h))
+        p.addQuadCurve(to: CGPoint(x: 0, y: h - r), control: CGPoint(x: 0, y: h))
+        p.addLine(to: CGPoint(x: 0, y: r))
+        p.addQuadCurve(to: CGPoint(x: r, y: 0), control: CGPoint(x: 0, y: 0))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct BauhausSidePullFolderCard: View {
+    let index: Int
+    let title: String
+    let subtitle: String
+    let badgeText: String?
+    let theme: BauhausPocketTheme
+    let items: [CollectedItem]
+    var isPressed: Bool = false
+
+    private var previewItems: [CollectedItem] {
+        let sorted = items.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            return lhs.createdAt > rhs.createdAt
+        }
+        return Array(sorted.prefix(3))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let folderWidth = geo.size.width * 0.62
+            let printsZoneWidth = geo.size.width * 0.44
+
+            ZStack(alignment: .leading) {
+                // Right-fanned archival prints emerging behind right edge of folder (matching Image 2)
+                sidePrintsStack(zoneWidth: printsZoneWidth, folderHeight: geo.size.height)
+                    .frame(width: printsZoneWidth, height: geo.size.height, alignment: .trailing)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 4)
+
+                // Back folder flap peeking behind tab
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(theme.backColor)
+                    .frame(width: folderWidth - 6, height: geo.size.height - 16)
+                    .offset(x: 4, y: 2)
+
+                // Matte opaque Bauhaus Tabbed Folder Body (front)
+                ZStack(alignment: .topLeading) {
+                    FolderTabShape(cornerRadius: 14, tabHeight: 13)
+                        .fill(
+                            LinearGradient(
+                                colors: [theme.topColor, theme.bottomColor],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .overlay(
+                            FolderTabShape(cornerRadius: 14, tabHeight: 13)
+                                .stroke(.white.opacity(theme.topHighlightOpacity * 0.7), lineWidth: 1)
+                        )
+                        .shadow(color: theme.shadowColor.opacity(0.24), radius: 10, x: 0, y: 6)
+
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 6) {
+                            Text(String(format: "%02d", index + 1))
+                                .font(.system(size: 11.5, weight: .bold, design: .monospaced))
+                                .foregroundStyle(theme.bottomColor)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 3.5)
+                                .background(Color.white, in: Capsule())
+
+                            if let badgeText, !badgeText.isEmpty {
+                                Text(badgeText)
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(theme.primaryTextColor.opacity(0.92))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2.5)
+                                    .background(theme.primaryTextColor.opacity(0.16), in: Capsule())
+                            }
+                        }
+                        .padding(.top, 16)
+
+                        Spacer()
+
+                        Text(title)
+                            .font(.system(size: 17, weight: .bold))
+                            .tracking(-0.3)
+                            .foregroundStyle(theme.primaryTextColor)
+                            .lineLimit(1)
+
+                        Text(subtitle)
+                            .font(.system(size: 12, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(theme.primaryTextColor.opacity(theme.secondaryTextOpacity))
+                            .padding(.top, 2)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 14)
+                }
+                .frame(width: folderWidth, height: geo.size.height)
+                .scaleEffect(isPressed ? 0.975 : 1.0, anchor: .leading)
+                .animation(.spring(response: 0.24, dampingFraction: 0.78), value: isPressed)
+            }
+        }
+        .frame(height: 132)
+        .contentShape(Rectangle())
+    }
+
+    @ViewBuilder
+    private func sidePrintsStack(zoneWidth: CGFloat, folderHeight: CGFloat) -> some View {
+        let previews = previewItems
+        let cardW: CGFloat = min(90, zoneWidth * 0.56)
+        let cardH: CGFloat = folderHeight * 0.74
+        let spread: CGFloat = isPressed ? 10 : 0
+
+        ZStack {
+            if previews.count > 2 {
+                sidePrintCard(for: previews[2], width: cardW, height: cardH)
+                    .rotationEffect(.degrees(10 + Double(spread) * 0.35))
+                    .offset(x: 10 + spread * 0.6, y: 5)
+            }
+            if previews.count > 1 {
+                sidePrintCard(for: previews[1], width: cardW, height: cardH)
+                    .rotationEffect(.degrees(4 + Double(spread) * 0.2))
+                    .offset(x: -10 + spread * 0.3, y: 2)
+            }
+            if let first = previews.first {
+                sidePrintCard(for: first, width: cardW, height: cardH)
+                    .rotationEffect(.degrees(-2))
+                    .offset(x: -32, y: 0)
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.76), value: isPressed)
+    }
+
+    @ViewBuilder
+    private func sidePrintCard(for item: CollectedItem, width: CGFloat, height: CGFloat) -> some View {
+        let localCover = item.coverLocalPath ?? item.mediaItems.first?.localImagePath
+        let remoteCover = item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL
+        let hasVisualCover = localCover != nil || remoteCover != nil
+
+        Group {
+            if hasVisualCover {
+                CachedLocalImage(
+                    localPath: localCover,
+                    remoteURL: remoteCover,
+                    contentMode: .fill,
+                    maxPixelSize: 360
+                )
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(item.platform.displayName.uppercased())
+                        .font(.system(size: 7.5, weight: .bold, design: .monospaced))
+                        .foregroundStyle(theme.topColor)
+                    Text(item.title.isEmpty ? item.displayExcerpt : item.title)
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Color(bauhausHex: 0x14171B))
+                        .lineLimit(4)
+                    Spacer(minLength: 0)
+                }
+                .padding(6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color(bauhausHex: 0xFAFBFA))
+            }
+        }
+        .frame(width: width, height: height)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 2, style: .continuous))
+        .padding(3.5)
+        .background(Color.white, in: RoundedRectangle(cornerRadius: 3.5, style: .continuous))
+        .shadow(color: .black.opacity(0.18), radius: 6, x: 1, y: 3)
     }
 }
 

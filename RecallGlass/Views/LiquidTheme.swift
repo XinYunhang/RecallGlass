@@ -78,17 +78,60 @@ struct LiquidHeaderBackdrop: View {
     }
 }
 
+final class ImageMemoryCache: @unchecked Sendable {
+    static let shared = ImageMemoryCache()
+
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 140
+        c.totalCostLimit = 90 * 1024 * 1024
+        return c
+    }()
+
+    func image(forKey key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func setImage(_ image: UIImage, forKey key: String) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        cache.setObject(image, forKey: key as NSString, cost: max(cost, 1))
+    }
+
+    nonisolated static func decodeDownsampled(url: URL, maxPixelSize: CGFloat) -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else {
+            return UIImage(contentsOfFile: url.path)
+        }
+        let thumbOptions = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(maxPixelSize, 128)
+        ] as CFDictionary
+        if let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions) {
+            return UIImage(cgImage: cgImage)
+        }
+        return UIImage(contentsOfFile: url.path)
+    }
+}
+
 struct CachedLocalImage: View {
     let localPath: String?
     let remoteURL: String?
     var contentMode: ContentMode = .fill
+    var maxPixelSize: CGFloat = 640
 
     @State private var loadedImage: UIImage?
 
+    private var cacheKey: String {
+        "\(localPath ?? "")#\(Int(maxPixelSize))"
+    }
+
     var body: some View {
+        let cached = (localPath?.isEmpty == false) ? ImageMemoryCache.shared.image(forKey: cacheKey) : nil
         Group {
-            if let loadedImage {
-                Image(uiImage: loadedImage)
+            if let displayImage = loadedImage ?? cached {
+                Image(uiImage: displayImage)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
             } else if let remoteURL, let url = URL(string: remoteURL) {
@@ -110,8 +153,8 @@ struct CachedLocalImage: View {
                 placeholder
             }
         }
-        .task(id: "\(localPath ?? "")|\(remoteURL ?? "")") {
-            loadLocalIfNeeded()
+        .task(id: "\(cacheKey)|\(remoteURL ?? "")") {
+            await loadLocalIfNeeded()
         }
     }
 
@@ -125,14 +168,27 @@ struct CachedLocalImage: View {
             }
     }
 
-    private func loadLocalIfNeeded() {
+    private func loadLocalIfNeeded() async {
         guard loadedImage == nil,
-              let fileURL = AppGroupConfig.resolveMediaURL(relativePath: localPath),
-              let data = try? Data(contentsOf: fileURL),
-              let img = UIImage(data: data) else {
+              let localPath, !localPath.isEmpty else {
             return
         }
-        loadedImage = img
+        let key = cacheKey
+        if let cached = ImageMemoryCache.shared.image(forKey: key) {
+            loadedImage = cached
+            return
+        }
+        guard let fileURL = AppGroupConfig.resolveMediaURL(relativePath: localPath) else {
+            return
+        }
+        let targetMax = maxPixelSize
+        let decoded = await Task.detached(priority: .userInitiated) {
+            ImageMemoryCache.decodeDownsampled(url: fileURL, maxPixelSize: targetMax)
+        }.value
+        if let decoded {
+            ImageMemoryCache.shared.setImage(decoded, forKey: key)
+            loadedImage = decoded
+        }
     }
 }
 

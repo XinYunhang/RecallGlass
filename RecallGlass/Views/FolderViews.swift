@@ -1,144 +1,296 @@
 import SwiftUI
 import SwiftData
+import Observation
 import UIKit
 
-enum HomeRoute: Hashable {
-    case folderGallery
+// MARK: - Unified Source + Custom Folder Identity & Pinned Order Store
+
+enum FolderDirectoryItem: Identifiable, Hashable {
+    case source(SourcePlatform)
+    case custom(CollectionFolder)
+
+    var id: String {
+        switch self {
+        case .source(let p): return "platform:\(p.rawValue)"
+        case .custom(let f): return "custom:\(f.id.uuidString)"
+        }
+    }
+
+    var displayTitle: String {
+        switch self {
+        case .source(let p): return p.displayName
+        case .custom(let f): return f.name
+        }
+    }
+
+    var isCustom: Bool {
+        if case .custom = self { return true }
+        return false
+    }
+
+    var customFolder: CollectionFolder? {
+        if case .custom(let f) = self { return f }
+        return nil
+    }
+
+    var sourcePlatform: SourcePlatform? {
+        if case .source(let p) = self { return p }
+        return nil
+    }
+
+    func items(from allItems: [CollectedItem]) -> [CollectedItem] {
+        switch self {
+        case .source(let p):
+            return allItems.filter { $0.platform == p }
+        case .custom(let f):
+            return allItems.filter { $0.folderID == f.id }
+        }
+    }
+
+    static func == (lhs: FolderDirectoryItem, rhs: FolderDirectoryItem) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+}
+
+@MainActor
+@Observable
+final class FolderOrderStore {
+    static let shared = FolderOrderStore()
+
+    private let orderDefaultsKey = "recall.folders.pinnedOrder"
+    private let sourceColorsKey = "recall.folders.sourceColors"
+
+    var orderedKeys: [String]
+    var sourceColorMap: [String: String]
+
+    private init() {
+        self.orderedKeys = UserDefaults.standard.stringArray(forKey: orderDefaultsKey) ?? []
+        self.sourceColorMap = (UserDefaults.standard.dictionary(forKey: sourceColorsKey) as? [String: String]) ?? [:]
+    }
+
+    func resolvedEntries(customFolders: [CollectionFolder], allItems: [CollectedItem]) -> [FolderDirectoryItem] {
+        var raw: [FolderDirectoryItem] = []
+
+        // Default source folders for every platform that has collected content
+        let activePlatforms = Set(allItems.map(\.platform))
+        for platform in SourcePlatform.allCases where activePlatforms.contains(platform) {
+            raw.append(.source(platform))
+        }
+        for folder in customFolders {
+            raw.append(.custom(folder))
+        }
+
+        let orderIndex = Dictionary(uniqueKeysWithValues: orderedKeys.enumerated().map { ($1, $0) })
+        return raw.sorted { lhs, rhs in
+            let li = orderIndex[lhs.id] ?? Int.max
+            let ri = orderIndex[rhs.id] ?? Int.max
+            if li != ri { return li < ri }
+            if lhs.isCustom != rhs.isCustom { return !lhs.isCustom && rhs.isCustom }
+            return false
+        }
+    }
+
+    func move(draggedKey: String, targetKey: String, currentEntries: [FolderDirectoryItem]) {
+        guard draggedKey != targetKey else { return }
+        var keys = currentEntries.map(\.id)
+        guard let fromIdx = keys.firstIndex(of: draggedKey),
+              let toIdx = keys.firstIndex(of: targetKey) else { return }
+        let moved = keys.remove(at: fromIdx)
+        keys.insert(moved, at: toIdx)
+        orderedKeys = keys
+        UserDefaults.standard.set(keys, forKey: orderDefaultsKey)
+    }
+
+    func pinToTop(_ key: String, currentEntries: [FolderDirectoryItem]) {
+        var keys = currentEntries.map(\.id)
+        keys.removeAll { $0 == key }
+        keys.insert(key, at: 0)
+        orderedKeys = keys
+        UserDefaults.standard.set(keys, forKey: orderDefaultsKey)
+    }
+
+    func theme(for entry: FolderDirectoryItem, fallbackIndex: Int) -> BauhausPocketTheme {
+        switch entry {
+        case .custom(let folder):
+            return BauhausPocketTheme.resolve(colorHex: folder.colorHex, fallbackIndex: fallbackIndex)
+        case .source(let platform):
+            let saved = sourceColorMap[platform.rawValue] ?? ""
+            return BauhausPocketTheme.resolve(colorHex: saved, fallbackIndex: fallbackIndex)
+        }
+    }
+
+    func setTheme(_ theme: BauhausPocketTheme, for entry: FolderDirectoryItem, modelContext: ModelContext) {
+        switch entry {
+        case .custom(let folder):
+            folder.colorHex = theme.storageHex
+            try? modelContext.save()
+        case .source(let platform):
+            sourceColorMap[platform.rawValue] = theme.storageHex
+            UserDefaults.standard.set(sourceColorMap, forKey: sourceColorsKey)
+        }
+    }
 }
 
 struct OpenedFolderSession: Identifiable, Equatable {
     let id = UUID()
-    let folderID: UUID
+    let entry: FolderDirectoryItem
+    let themeIndex: Int
     let originRect: CGRect
 }
 
-// MARK: - Single-Column Bauhaus Magazine Folder Wall (Custom Aligned Liquid Header)
+// MARK: - Image 2 Tab 2: Source + Custom Bauhaus Side-Pull Folders View
 
-struct FolderGalleryView: View {
-    var onSelectTag: ((String) -> Void)? = nil
+struct FoldersTabView: View {
+    var onOpenFolder: (FolderDirectoryItem, Int, CGRect) -> Void
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \CollectionFolder.sortOrder) private var folders: [CollectionFolder]
+    @Query(sort: \CollectionFolder.sortOrder) private var customFolders: [CollectionFolder]
     @Query(sort: \CollectedItem.createdAt, order: .reverse) private var allItems: [CollectedItem]
 
-    @State private var folderFrames: [UUID: CGRect] = [:]
-    @State private var openedFolder: OpenedFolderSession?
-    @State private var pressedFolderID: UUID?
-    @State private var dropTargetFolderID: UUID?
+    @State private var orderStore = FolderOrderStore.shared
+    @State private var folderFrames: [String: CGRect] = [:]
+    @State private var pressedEntryID: String?
+    @State private var dropTargetEntryID: String?
+    @State private var isSearchVisible = false
+    @State private var searchText = ""
     @State private var showNewFolderSheet = false
     @State private var editingFolder: CollectionFolder?
     @State private var addToFolderTarget: CollectionFolder?
 
+    private var entries: [FolderDirectoryItem] {
+        let base = orderStore.resolvedEntries(customFolders: customFolders, allItems: allItems)
+        let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !q.isEmpty else { return base }
+        return base.filter { $0.displayTitle.lowercased().contains(q) }
+    }
+
     var body: some View {
-        ZStack {
-            BauhausDotGridBackdrop()
+        VStack(spacing: 0) {
+            foldersTopBar
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
 
-            VStack(spacing: 0) {
-                galleryTopBar
-                    .padding(.horizontal, 16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
+            if isSearchVisible {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    TextField("筛选来源或自定义文件夹...", text: $searchText)
+                        .font(.system(size: 14))
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .glassEffect(.regular, in: Capsule())
+                .padding(.horizontal, 16)
+                .padding(.bottom, 8)
+                .transition(.move(edge: .top).combined(with: .opacity))
+            }
 
-                ScrollView {
-                    LazyVStack(spacing: 18) {
-                        if folders.isEmpty {
-                            emptyHintCard
-                                .padding(.top, 18)
-                        } else {
-                            ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
-                                let folderItems = allItems.filter { $0.folderID == folder.id }
+            ScrollView {
+                LazyVStack(spacing: 16) {
+                    if entries.isEmpty {
+                        emptyHintCard
+                            .padding(.top, 24)
+                    } else {
+                        HStack {
+                            Text("按来源与自定义自动归档 · 长按可拖动固定排序")
+                                .font(.system(size: 11.5, weight: .medium))
+                                .foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 2)
 
-                                Button {
-                                    let rect = folderFrames[folder.id] ?? CGRect(x: 32, y: 180, width: 320, height: 176)
-                                    openedFolder = OpenedFolderSession(folderID: folder.id, originRect: rect)
-                                } label: {
-                                    BauhausFolderCard(
-                                        index: index,
-                                        folder: folder,
-                                        items: folderItems,
-                                        style: .featured,
-                                        isDropTargeted: dropTargetFolderID == folder.id,
-                                        isPressed: pressedFolderID == folder.id
-                                    )
-                                    .scrollTransition(.interactive, axis: .vertical) { content, phase in
-                                        content
-                                            .scaleEffect(phase.isIdentity ? 1.0 : 0.965)
-                                            .offset(y: phase.isIdentity ? -4 : 0)
-                                    }
+                        ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                            let entryItems = entry.items(from: allItems)
+                            let theme = orderStore.theme(for: entry, fallbackIndex: index)
+                            let isDropHit = dropTargetEntryID == entry.id
+
+                            Button {
+                                let rect = folderFrames[entry.id] ?? CGRect(x: 20, y: 180, width: 320, height: 132)
+                                onOpenFolder(entry, index, rect)
+                            } label: {
+                                BauhausSidePullFolderCard(
+                                    index: index,
+                                    title: entry.displayTitle,
+                                    subtitle: entryItems.isEmpty ? "空收藏夹" : "\(entryItems.count) 条",
+                                    badgeText: entry.isCustom ? "自定义" : nil,
+                                    theme: theme,
+                                    items: entryItems,
+                                    isPressed: pressedEntryID == entry.id || isDropHit
+                                )
+                            }
+                            .buttonStyle(BauhausPocketButtonStyle { pressed in
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                                    pressedEntryID = pressed ? entry.id : (pressedEntryID == entry.id ? nil : pressedEntryID)
                                 }
-                                .buttonStyle(BauhausPocketButtonStyle { pressed in
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) {
-                                        pressedFolderID = pressed ? folder.id : (pressedFolderID == folder.id ? nil : pressedFolderID)
+                            })
+                            .onGeometryChange(for: CGRect.self) { proxy in
+                                proxy.frame(in: .global)
+                            } action: { newFrame in
+                                folderFrames[entry.id] = newFrame
+                            }
+                            .draggable(entry.id)
+                            .dropDestination(for: String.self) { droppedIDs, _ in
+                                handleDrop(droppedIDs, onto: entry)
+                            } isTargeted: { targeted in
+                                withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                                    if targeted {
+                                        dropTargetEntryID = entry.id
+                                    } else if dropTargetEntryID == entry.id {
+                                        dropTargetEntryID = nil
                                     }
-                                })
-                                .onGeometryChange(for: CGRect.self) { proxy in
-                                    proxy.frame(in: .global)
-                                } action: { newFrame in
-                                    folderFrames[folder.id] = newFrame
-                                }
-                                .dropDestination(for: String.self) { droppedIDs, _ in
-                                    moveDroppedItems(droppedIDs, into: folder)
-                                } isTargeted: { targeted in
-                                    withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
-                                        if targeted {
-                                            dropTargetFolderID = folder.id
-                                        } else if dropTargetFolderID == folder.id {
-                                            dropTargetFolderID = nil
-                                        }
-                                    }
-                                }
-                                .contextMenu {
-                                    folderContextMenu(for: folder, index: index)
                                 }
                             }
+                            .contextMenu {
+                                folderContextMenu(for: entry, index: index)
+                            }
                         }
-
-                        Button {
-                            showNewFolderSheet = true
-                        } label: {
-                            BauhausNewFolderCard(compact: false)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 4)
                     }
-                    .frame(maxWidth: 430)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 18)
-                    .padding(.top, 4)
-                    .padding(.bottom, 42)
-                }
-            }
 
-            if let session = openedFolder {
-                FolderSpillOverlayView(
-                    folderID: session.folderID,
-                    originRect: session.originRect,
-                    onClose: { openedFolder = nil },
-                    onSelectTag: onSelectTag
-                )
-                .zIndex(200)
+                    Button {
+                        showNewFolderSheet = true
+                    } label: {
+                        BauhausNewFolderCard(compact: false)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 4)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .padding(.bottom, 126)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showNewFolderSheet) {
             FolderEditorSheet(
-                mode: .create(defaultIndex: folders.count),
+                mode: .create(defaultIndex: entries.count),
                 initialName: "",
-                initialTheme: BauhausPocketTheme.allCases[folders.count % BauhausPocketTheme.allCases.count]
+                initialTheme: BauhausPocketTheme.allCases[entries.count % BauhausPocketTheme.allCases.count]
             ) { name, theme in
                 let folder = CollectionFolder(
                     name: name,
                     iconName: "folder.fill",
                     colorHex: theme.storageHex,
-                    sortOrder: folders.count
+                    sortOrder: customFolders.count
                 )
                 modelContext.insert(folder)
                 try? modelContext.save()
             }
         }
         .sheet(item: $editingFolder) { folder in
-            let idx = folders.firstIndex(where: { $0.id == folder.id }) ?? 0
+            let idx = entries.firstIndex(where: { $0.id == "custom:\(folder.id.uuidString)" }) ?? 0
             FolderEditorSheet(
                 mode: .edit,
                 initialName: folder.name,
@@ -154,14 +306,24 @@ struct FolderGalleryView: View {
         }
     }
 
-    private var galleryTopBar: some View {
-        GlassEffectContainer(spacing: 16) {
-            HStack {
+    private var foldersTopBar: some View {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 10) {
+                Text("folders")
+                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .tracking(-0.3)
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 18)
+                    .frame(height: 40)
+                    .glassEffect(.regular, in: Capsule())
+
+                Spacer()
+
                 Button {
-                    dismiss()
+                    showNewFolderSheet = true
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .semibold))
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(.primary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
@@ -169,20 +331,15 @@ struct FolderGalleryView: View {
                 }
                 .buttonStyle(.plain)
 
-                Spacer()
-
-                Text("全部收藏夹")
-                    .font(.system(size: 18, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary)
-
-                Spacer()
-
                 Button {
-                    showNewFolderSheet = true
+                    withAnimation(.spring(response: 0.28)) {
+                        isSearchVisible.toggle()
+                        if !isSearchVisible { searchText = "" }
+                    }
                 } label: {
-                    Image(systemName: "folder.badge.plus")
+                    Image(systemName: "magnifyingglass")
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(isSearchVisible ? SwissEditorialPalette.persimmon : Color.primary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: Circle())
@@ -194,12 +351,12 @@ struct FolderGalleryView: View {
 
     private var emptyHintCard: some View {
         VStack(spacing: 10) {
-            Image(systemName: "archivebox")
+            Image(systemName: "folder")
                 .font(.system(size: 36))
                 .foregroundStyle(.secondary)
-            Text("还没有私人档案袋")
+            Text("暂无文件夹")
                 .font(.headline)
-            Text("创建一个包豪斯档案袋，把抖音、小红书、GitHub 与笔记分类归档。")
+            Text("采集链接后会自动按来源归类（抖音 / 小红书 / X / 酷安等），也可点右上角 + 新建自定义文件夹。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -209,25 +366,35 @@ struct FolderGalleryView: View {
     }
 
     @ViewBuilder
-    private func folderContextMenu(for folder: CollectionFolder, index: Int) -> some View {
-        let currentTheme = BauhausPocketTheme.resolve(colorHex: folder.colorHex, fallbackIndex: index)
-        Button {
-            addToFolderTarget = folder
-        } label: {
-            Label("添加链接到此文件夹", systemImage: "plus.circle")
+    private func folderContextMenu(for entry: FolderDirectoryItem, index: Int) -> some View {
+        let currentTheme = orderStore.theme(for: entry, fallbackIndex: index)
+
+        if let folder = entry.customFolder {
+            Button {
+                addToFolderTarget = folder
+            } label: {
+                Label("添加链接到此文件夹", systemImage: "plus.circle")
+            }
+
+            Button {
+                editingFolder = folder
+            } label: {
+                Label("重命名与配色", systemImage: "pencil")
+            }
         }
 
         Button {
-            editingFolder = folder
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                orderStore.pinToTop(entry.id, currentEntries: entries)
+            }
         } label: {
-            Label("重命名与编辑", systemImage: "pencil")
+            Label("置顶此文件夹", systemImage: "arrow.up.to.line")
         }
 
-        Menu("切换包豪斯配色") {
+        Menu("切换配色（10 色）") {
             ForEach(BauhausPocketTheme.allCases) { theme in
                 Button {
-                    folder.colorHex = theme.storageHex
-                    try? modelContext.save()
+                    orderStore.setTheme(theme, for: entry, modelContext: modelContext)
                 } label: {
                     if theme == currentTheme {
                         Label(theme.displayName, systemImage: "checkmark")
@@ -238,28 +405,36 @@ struct FolderGalleryView: View {
             }
         }
 
-        Divider()
-
-        Button(role: .destructive) {
-            deleteFolder(folder)
-        } label: {
-            Label("删除文件夹", systemImage: "trash")
+        if let folder = entry.customFolder {
+            Divider()
+            Button(role: .destructive) {
+                deleteFolder(folder)
+            } label: {
+                Label("删除自定义文件夹", systemImage: "trash")
+            }
         }
     }
 
-    private func moveDroppedItems(_ droppedIDs: [String], into folder: CollectionFolder) -> Bool {
-        var moved = false
+    private func handleDrop(_ droppedIDs: [String], onto target: FolderDirectoryItem) -> Bool {
+        var handled = false
         for raw in droppedIDs {
-            guard let uuid = UUID(uuidString: raw),
-                  let item = allItems.first(where: { $0.id == uuid }) else { continue }
-            item.folderID = folder.id
-            moved = true
+            if raw.hasPrefix("platform:") || raw.hasPrefix("custom:") {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.82)) {
+                    orderStore.move(draggedKey: raw, targetKey: target.id, currentEntries: entries)
+                }
+                handled = true
+            } else if let targetFolder = target.customFolder,
+                      let itemUUID = UUID(uuidString: raw),
+                      let item = allItems.first(where: { $0.id == itemUUID }) {
+                item.folderID = targetFolder.id
+                try? modelContext.save()
+                handled = true
+            }
         }
-        if moved {
-            try? modelContext.save()
+        if handled {
             UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         }
-        return moved
+        return handled
     }
 
     private func deleteFolder(_ folder: CollectionFolder) {
@@ -271,50 +446,54 @@ struct FolderGalleryView: View {
     }
 }
 
-// MARK: - Fullscreen Spill-Out Folder Overlay (120fps Cascade + Aligned Top Bar)
+// MARK: - 120fps GPU Container-Morph Folder Overlay (Zero Stutter, Zero Lingering Folder)
 
-private struct IndexedFolderItem: Identifiable {
-    let id: UUID
-    let index: Int
-    let item: CollectedItem
-}
-
-struct FolderSpillOverlayView: View {
-    let folderID: UUID
-    let originRect: CGRect
+struct FolderMorphOverlayView: View {
+    let session: OpenedFolderSession
     let onClose: () -> Void
     var onSelectTag: ((String) -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \CollectionFolder.sortOrder) private var folders: [CollectionFolder]
+    @Query(sort: \CollectionFolder.sortOrder) private var customFolders: [CollectionFolder]
     @Query(sort: \CollectedItem.createdAt, order: .reverse) private var allItems: [CollectedItem]
 
-    @State private var hasSpilled = false
+    @State private var orderStore = FolderOrderStore.shared
+    @State private var isExpanded = false
     @State private var isClosing = false
-    @State private var pocketVisible = true
-    @State private var pocketOpenPose = false
     @State private var searchQuery = ""
     @State private var isSearchVisible = false
     @State private var showAddSheet = false
     @State private var showEditSheet = false
     @State private var showDeleteConfirm = false
     @State private var dragDismissX: CGFloat = 0
+    @State private var hasAppeared = false
 
-    private var folderIndex: Int {
-        folders.firstIndex(where: { $0.id == folderID }) ?? 0
-    }
-
-    private var folder: CollectionFolder? {
-        folders.first(where: { $0.id == folderID })
+    private var currentCustomFolder: CollectionFolder? {
+        guard let target = session.entry.customFolder else { return nil }
+        return customFolders.first(where: { $0.id == target.id })
     }
 
     private var theme: BauhausPocketTheme {
-        BauhausPocketTheme.resolve(colorHex: folder?.colorHex ?? "", fallbackIndex: folderIndex)
+        if let custom = currentCustomFolder {
+            return BauhausPocketTheme.resolve(colorHex: custom.colorHex, fallbackIndex: session.themeIndex)
+        }
+        return orderStore.theme(for: session.entry, fallbackIndex: session.themeIndex)
+    }
+
+    private var folderTitle: String {
+        currentCustomFolder?.name ?? session.entry.displayTitle
     }
 
     private var folderItems: [CollectedItem] {
-        allItems
-            .filter { $0.folderID == folderID && $0.matchesSearch(searchQuery) }
+        let base: [CollectedItem]
+        switch session.entry {
+        case .source(let platform):
+            base = allItems.filter { $0.platform == platform }
+        case .custom(let folder):
+            base = allItems.filter { $0.folderID == folder.id }
+        }
+        return base
+            .filter { $0.matchesSearch(searchQuery) }
             .sorted { lhs, rhs in
                 if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
                 return lhs.createdAt > rhs.createdAt
@@ -325,162 +504,146 @@ struct FolderSpillOverlayView: View {
         GeometryReader { geo in
             let containerFrame = geo.frame(in: .global)
             let screenSize = geo.size
-            let pocketMouthGlobal = originRect.width > 10
-                ? CGPoint(x: originRect.midX, y: originRect.minY + 42)
-                : CGPoint(x: containerFrame.midX, y: containerFrame.minY + 210)
+            let fallbackW = min(screenSize.width - 36, 320)
+            let safeOrigin: CGRect = session.originRect.width > 20
+                ? session.originRect
+                : CGRect(x: (screenSize.width - fallbackW) * 0.5, y: 180, width: fallbackW, height: 140)
+
+            let scaleX = isExpanded ? 1.0 : max(0.38, min(1.0, safeOrigin.width / max(screenSize.width, 1)))
+            let scaleY = isExpanded ? 1.0 : max(0.16, min(1.0, safeOrigin.height / max(screenSize.height, 1)))
+            let offsetX = isExpanded ? 0.0 : (safeOrigin.midX - containerFrame.midX)
+            let offsetY = isExpanded ? 0.0 : (safeOrigin.midY - containerFrame.midY)
 
             ZStack {
-                // Scheme A dot-grid backdrop with whisper-soft Bauhaus accent at top
-                ZStack(alignment: .top) {
+                // Dimming scrim behind morphing container
+                Color.black.opacity(isExpanded ? 0.14 : 0.0)
+                    .ignoresSafeArea()
+                    .animation(.easeOut(duration: 0.24), value: isExpanded)
+                    .allowsHitTesting(false)
+
+                // Unified GPU-composited container morphing smoothly from originRect <-> fullscreen
+                ZStack {
                     LiquidHeaderBackdrop()
 
-                    LinearGradient(
-                        colors: [theme.topColor.opacity(0.10), theme.topColor.opacity(0.02), .clear],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    .frame(height: 200)
-                    .ignoresSafeArea(edges: .top)
-                }
-                .opacity(hasSpilled ? 1 : 0)
-                .animation(
-                    isClosing ? .easeOut(duration: 0.22).delay(0.10) : .easeOut(duration: 0.22),
-                    value: hasSpilled
-                )
+                    // Inner content emerging directly from inside the expanding folder
+                    VStack(spacing: 0) {
+                        alignedTopBar
+                            .padding(.horizontal, 16)
+                            .padding(.top, 6)
+                            .padding(.bottom, 10)
 
-                // Hero Bauhaus pocket sitting at exact originRect during open & close
-                if let folder, pocketVisible, originRect.width > 20 {
-                    BauhausFolderCard(
-                        index: folderIndex,
-                        folder: folder,
-                        items: allItems.filter { $0.folderID == folder.id },
-                        style: .shelf,
-                        isDropTargeted: false,
-                        isPressed: pocketOpenPose
-                    )
-                    .frame(width: originRect.width, height: originRect.height)
-                    .scaleEffect(pocketOpenPose ? 1.02 : 1.0)
-                    .position(
-                        x: originRect.midX - containerFrame.minX,
-                        y: originRect.midY - containerFrame.minY
-                    )
-                    .allowsHitTesting(false)
-                    .zIndex(isClosing ? 20 : 10)
-                    .transition(.opacity)
-                }
-
-                VStack(spacing: 0) {
-                    alignedTopBar
-                        .padding(.horizontal, 16)
-                        .padding(.top, 6)
-                        .padding(.bottom, 10)
-                        .opacity(hasSpilled ? 1 : 0)
-                        .offset(y: hasSpilled ? 0 : -12)
-                        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: hasSpilled)
-
-                    if isSearchVisible {
-                        HStack(spacing: 8) {
-                            Image(systemName: "magnifyingglass")
-                                .foregroundStyle(.secondary)
-                            TextField("在此文件夹内搜索...", text: $searchQuery)
-                                .font(.system(size: 14))
-                            if !searchQuery.isEmpty {
-                                Button {
-                                    searchQuery = ""
-                                } label: {
-                                    Image(systemName: "xmark.circle.fill")
-                                        .foregroundStyle(.secondary)
+                        if isSearchVisible {
+                            HStack(spacing: 8) {
+                                Image(systemName: "magnifyingglass")
+                                    .foregroundStyle(.secondary)
+                                TextField("在此文件夹内搜索...", text: $searchQuery)
+                                    .font(.system(size: 14))
+                                if !searchQuery.isEmpty {
+                                    Button {
+                                        searchQuery = ""
+                                    } label: {
+                                        Image(systemName: "xmark.circle.fill")
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .glassEffect(.regular, in: Capsule())
+                            .padding(.horizontal, 16)
+                            .padding(.bottom, 8)
+                            .transition(.move(edge: .top).combined(with: .opacity))
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .glassEffect(.regular, in: Capsule())
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 8)
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
 
-                    ScrollView {
-                        if folderItems.isEmpty {
-                            emptyFolderState
-                                .padding(.top, 56)
-                                .padding(.horizontal, 24)
-                                .opacity(hasSpilled ? 1 : 0)
-                                .scaleEffect(hasSpilled ? 1 : 0.88)
-                                .animation(.spring(response: 0.38, dampingFraction: 0.82), value: hasSpilled)
-                        } else {
-                            let indexedItems = folderItems.enumerated().map {
-                                IndexedFolderItem(id: $0.element.id, index: $0.offset, item: $0.element)
-                            }
-                            MasonryGrid(items: indexedItems, spacing: 10, heightEstimate: { pair in
-                                let cardWidth: CGFloat = max(140, (screenSize.width - 34) * 0.5)
-                                let imageH = cardWidth / pair.item.coverAspectRatio
-                                return imageH + 78
-                            }) { pair in
-                                SpillGridCard(
-                                    index: pair.index,
-                                    pocketMouthGlobal: pocketMouthGlobal,
-                                    viewportHeight: screenSize.height,
-                                    hasSpilled: hasSpilled,
-                                    isClosing: isClosing
-                                ) {
-                                    NavigationLink(value: pair.item.id) {
-                                        CollectionCardView(item: pair.item)
+                        ScrollView {
+                            if folderItems.isEmpty {
+                                emptyFolderState
+                                    .padding(.top, 56)
+                                    .padding(.horizontal, 24)
+                            } else {
+                                MasonryGrid(items: folderItems, spacing: 10, heightEstimate: { item in
+                                    let cardWidth: CGFloat = max(140, (screenSize.width - 34) * 0.5)
+                                    let imageH = cardWidth / item.coverAspectRatio
+                                    return imageH + 78
+                                }) { item in
+                                    NavigationLink(value: item.id) {
+                                        CollectionCardView(item: item)
                                     }
                                     .buttonStyle(.plain)
                                     .contextMenu {
-                                        cardContextMenu(for: pair.item)
+                                        cardContextMenu(for: item)
                                     }
                                 }
+                                .padding(.horizontal, 12)
+                                .padding(.top, 4)
+                                .padding(.bottom, 116)
                             }
-                            .padding(.horizontal, 12)
-                            .padding(.top, 4)
-                            .padding(.bottom, 116)
                         }
+                        .scrollDismissesKeyboard(.interactively)
                     }
-                    .scrollDismissesKeyboard(.interactively)
+                    .offset(y: isExpanded ? 0 : 28)
+                    .opacity(isExpanded ? 1.0 : 0.0)
+                    .animation(.spring(response: 0.36, dampingFraction: 0.88), value: isExpanded)
+
+                    // Colored Bauhaus cover layer inside container: hands off cleanly in 0.14s with ZERO lingering
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(
+                            LinearGradient(
+                                colors: [theme.topColor, theme.bottomColor],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .opacity(isExpanded ? 0.0 : 1.0)
+                        .allowsHitTesting(false)
+                        .animation(
+                            isClosing ? .easeIn(duration: 0.16).delay(0.10) : .easeOut(duration: 0.14),
+                            value: isExpanded
+                        )
                 }
-                .zIndex(5)
+                .frame(width: screenSize.width, height: screenSize.height)
+                .clipShape(RoundedRectangle(cornerRadius: isExpanded ? 0 : 20, style: .continuous))
+                .scaleEffect(x: scaleX, y: scaleY, anchor: .center)
+                .offset(x: offsetX + dragDismissX, y: offsetY)
+                .animation(.spring(response: 0.38, dampingFraction: 0.86), value: isExpanded)
             }
             .overlay(alignment: .bottomTrailing) {
-                ZStack {
-                    Color.black.opacity(0.001)
-                        .frame(width: 72, height: 72)
-                        .contentShape(Circle())
-                        .onTapGesture { showAddSheet = true }
-
-                    Button {
-                        showAddSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 23, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 56, height: 56)
+                if currentCustomFolder != nil && isExpanded {
+                    ZStack {
+                        Color.black.opacity(0.001)
+                            .frame(width: 72, height: 72)
                             .contentShape(Circle())
-                            .glassEffect(.regular.interactive(), in: Circle())
+                            .onTapGesture { showAddSheet = true }
+
+                        Button {
+                            showAddSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 23, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 56, height: 56)
+                                .contentShape(Circle())
+                                .glassEffect(.regular.interactive(), in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 14)
+                    .transition(.scale.combined(with: .opacity))
                 }
-                .padding(.trailing, 14)
-                .padding(.bottom, 14)
-                .opacity(hasSpilled ? 1 : 0)
-                .scaleEffect(hasSpilled ? 1 : 0.7)
-                .animation(.spring(response: 0.34, dampingFraction: 0.82), value: hasSpilled)
             }
-            .offset(x: dragDismissX)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 18, coordinateSpace: .local)
                     .onChanged { val in
                         if val.startLocation.x < 34 && val.translation.width > 0 {
-                            dragDismissX = val.translation.width * 0.8
+                            dragDismissX = val.translation.width * 0.75
                         }
                     }
                     .onEnded { val in
                         if val.startLocation.x < 34 && val.translation.width > 88 {
                             triggerClose()
                         } else {
-                            withAnimation(.spring(response: 0.25, dampingFraction: 0.8)) {
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.82)) {
                                 dragDismissX = 0
                             }
                         }
@@ -488,26 +651,21 @@ struct FolderSpillOverlayView: View {
             )
         }
         .onAppear {
+            guard !hasAppeared else { return }
+            hasAppeared = true
             isClosing = false
-            pocketVisible = true
-            pocketOpenPose = true
-            Task {
-                // Allow 1 layout pass so SpillGridCard captures true slotGlobalRect before spilling out
-                try? await Task.sleep(nanoseconds: 35_000_000)
-                hasSpilled = true
-                try? await Task.sleep(nanoseconds: 260_000_000)
-                if !isClosing {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        pocketVisible = false
-                    }
-                }
+            isExpanded = false
+            withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) {
+                isExpanded = true
             }
         }
         .sheet(isPresented: $showAddSheet) {
-            AddLinkSheet(inputText: "", selectedFolderID: folderID)
+            if let folder = currentCustomFolder {
+                AddLinkSheet(inputText: "", selectedFolderID: folder.id)
+            }
         }
         .sheet(isPresented: $showEditSheet) {
-            if let folder {
+            if let folder = currentCustomFolder {
                 FolderEditorSheet(
                     mode: .edit,
                     initialName: folder.name,
@@ -519,10 +677,10 @@ struct FolderSpillOverlayView: View {
                 }
             }
         }
-        .alert("确认删除「\(folder?.name ?? "此文件夹")」？", isPresented: $showDeleteConfirm) {
+        .alert("确认删除「\(folderTitle)」？", isPresented: $showDeleteConfirm) {
             Button("取消", role: .cancel) {}
             Button("仅删文件夹（保留收藏内容）", role: .destructive) {
-                if let folder {
+                if let folder = currentCustomFolder {
                     for item in allItems where item.folderID == folder.id {
                         item.folderID = nil
                     }
@@ -537,7 +695,7 @@ struct FolderSpillOverlayView: View {
     }
 
     private var alignedTopBar: some View {
-        GlassEffectContainer(spacing: 16) {
+        GlassEffectContainer(spacing: 12) {
             HStack(spacing: 10) {
                 Button {
                     triggerClose()
@@ -551,10 +709,8 @@ struct FolderSpillOverlayView: View {
                 }
                 .buttonStyle(.plain)
 
-                Spacer(minLength: 4)
-
                 HStack(spacing: 8) {
-                    Text(String(format: "%02d", folderIndex + 1))
+                    Text(String(format: "%02d", session.themeIndex + 1))
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(theme.primaryTextColor)
                         .padding(.horizontal, 7)
@@ -569,8 +725,8 @@ struct FolderSpillOverlayView: View {
                         )
 
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(folder?.name ?? "收藏夹")
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
+                        Text(folderTitle)
+                            .font(.system(size: 15.5, weight: .semibold, design: .rounded))
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Text("\(folderItems.count) 条收藏")
@@ -585,64 +741,59 @@ struct FolderSpillOverlayView: View {
 
                 Spacer(minLength: 4)
 
-                HStack(spacing: 8) {
-                    Button {
-                        withAnimation(.spring(response: 0.28)) {
-                            isSearchVisible.toggle()
-                            if !isSearchVisible { searchQuery = "" }
-                        }
-                    } label: {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .contentShape(Circle())
-                            .glassEffect(
-                                isSearchVisible ? .regular.tint(.cyan.opacity(0.35)).interactive() : .regular.interactive(),
-                                in: Circle()
-                            )
+                Button {
+                    withAnimation(.spring(response: 0.28)) {
+                        isSearchVisible.toggle()
+                        if !isSearchVisible { searchQuery = "" }
                     }
-                    .buttonStyle(.plain)
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(isSearchVisible ? SwissEditorialPalette.persimmon : Color.primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .glassEffect(.regular.interactive(), in: Circle())
+                }
+                .buttonStyle(.plain)
 
-                    if let folder {
-                        Menu {
+                Menu {
+                    if currentCustomFolder != nil {
+                        Button {
+                            showEditSheet = true
+                        } label: {
+                            Label("重命名与配色", systemImage: "pencil")
+                        }
+                    }
+
+                    Menu("切换配色（10 色）") {
+                        ForEach(BauhausPocketTheme.allCases) { option in
                             Button {
-                                showEditSheet = true
+                                orderStore.setTheme(option, for: session.entry, modelContext: modelContext)
                             } label: {
-                                Label("重命名与配色", systemImage: "pencil")
-                            }
-
-                            Menu("切换包豪斯配色") {
-                                ForEach(BauhausPocketTheme.allCases) { option in
-                                    Button {
-                                        folder.colorHex = option.storageHex
-                                        try? modelContext.save()
-                                    } label: {
-                                        if option == theme {
-                                            Label(option.displayName, systemImage: "checkmark")
-                                        } else {
-                                            Text(option.displayName)
-                                        }
-                                    }
+                                if option == theme {
+                                    Label(option.displayName, systemImage: "checkmark")
+                                } else {
+                                    Text(option.displayName)
                                 }
                             }
-
-                            Divider()
-
-                            Button(role: .destructive) {
-                                showDeleteConfirm = true
-                            } label: {
-                                Label("删除文件夹", systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .frame(width: 40, height: 40)
-                                .contentShape(Circle())
-                                .glassEffect(.regular.interactive(), in: Circle())
                         }
                     }
+
+                    if currentCustomFolder != nil {
+                        Divider()
+                        Button(role: .destructive) {
+                            showDeleteConfirm = true
+                        } label: {
+                            Label("删除文件夹", systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .contentShape(Circle())
+                        .glassEffect(.regular.interactive(), in: Circle())
                 }
             }
         }
@@ -652,63 +803,13 @@ struct FolderSpillOverlayView: View {
         guard !isClosing else { return }
         isClosing = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation(.easeIn(duration: 0.10)) {
-            pocketVisible = true
-            pocketOpenPose = true
-        }
-        hasSpilled = false
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+            isExpanded = false
             dragDismissX = 0
         }
         Task {
-            try? await Task.sleep(nanoseconds: 220_000_000)
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
-                pocketOpenPose = false
-            }
-            try? await Task.sleep(nanoseconds: 140_000_000)
+            try? await Task.sleep(nanoseconds: 310_000_000)
             onClose()
-        }
-    }
-
-    private struct SpillGridCard<Content: View>: View {
-        let index: Int
-        let pocketMouthGlobal: CGPoint
-        let viewportHeight: CGFloat
-        let hasSpilled: Bool
-        let isClosing: Bool
-        @ViewBuilder let content: () -> Content
-
-        @State private var slotGlobalRect: CGRect = .zero
-
-        var body: some View {
-            let hasMeasured = slotGlobalRect.width > 10
-            let inRange = hasMeasured && slotGlobalRect.maxY > -120 && slotGlobalRect.minY < viewportHeight + 160
-            let dx = inRange ? (pocketMouthGlobal.x - slotGlobalRect.midX) : 0
-            let dy = inRange ? (pocketMouthGlobal.y - slotGlobalRect.midY) : 0
-            let fanAngle: Double = (hasSpilled || !inRange) ? 0 : (index.isMultiple(of: 2) ? -4.5 : 4.5)
-            let openDelay = Double(min(index, 10)) * 0.026
-            let closeDelay = Double(min(index, 8)) * 0.012
-
-            content()
-                .offset(x: hasSpilled ? 0 : dx, y: hasSpilled ? 0 : dy)
-                .scaleEffect(hasSpilled ? 1.0 : (inRange ? 0.22 : 0.86))
-                .rotationEffect(.degrees(fanAngle))
-                .opacity(hasSpilled ? 1.0 : 0.0)
-                .animation(
-                    isClosing
-                        ? .spring(response: 0.34, dampingFraction: 0.88).delay(closeDelay)
-                        : .spring(response: 0.46, dampingFraction: 0.84).delay(openDelay),
-                    value: hasSpilled
-                )
-                .background {
-                    Color.clear
-                        .allowsHitTesting(false)
-                        .onGeometryChange(for: CGRect.self) { proxy in
-                            proxy.frame(in: .global)
-                        } action: { rect in
-                            slotGlobalRect = rect
-                        }
-                }
         }
     }
 
@@ -717,22 +818,24 @@ struct FolderSpillOverlayView: View {
             Image(systemName: "folder")
                 .font(.system(size: 40))
                 .foregroundStyle(theme.topColor)
-            Text("「\(folder?.name ?? "此文件夹")」还是空的")
+            Text("「\(folderTitle)」还是空的")
                 .font(.headline)
-            Text("点右下角「+」直接采集进此档案袋，或从主页把卡片拖放进来。")
+            Text(currentCustomFolder != nil ? "点右下角「+」直接采集进此文件夹，或从主页长按卡片移入。" : "采集该来源的链接后会自动出现在这里。")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button {
-                showAddSheet = true
-            } label: {
-                Label("收藏到当前文件夹", systemImage: "plus.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 10)
+            if currentCustomFolder != nil {
+                Button {
+                    showAddSheet = true
+                } label: {
+                    Label("收藏到当前文件夹", systemImage: "plus.circle.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .clipShape(Capsule())
             }
-            .buttonStyle(.borderedProminent)
-            .clipShape(Capsule())
         }
         .padding(24)
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -747,16 +850,18 @@ struct FolderSpillOverlayView: View {
             Label(item.isPinned ? "取消置顶" : "置顶卡片", systemImage: item.isPinned ? "pin.slash" : "pin")
         }
 
-        Button {
-            item.folderID = nil
-            try? modelContext.save()
-        } label: {
-            Label("移出此文件夹（回到主页）", systemImage: "folder.badge.minus")
+        if let folder = currentCustomFolder, item.folderID == folder.id {
+            Button {
+                item.folderID = nil
+                try? modelContext.save()
+            } label: {
+                Label("移出此文件夹（回到主页）", systemImage: "folder.badge.minus")
+            }
         }
 
-        let otherFolders = folders.filter { $0.id != folderID }
+        let otherFolders = customFolders.filter { $0.id != currentCustomFolder?.id }
         if !otherFolders.isEmpty {
-            Menu("移动到其他文件夹") {
+            Menu("移动到自定义文件夹") {
                 ForEach(otherFolders) { target in
                     Button(target.name) {
                         item.folderID = target.id
@@ -784,7 +889,7 @@ struct FolderSpillOverlayView: View {
     }
 }
 
-// MARK: - Folder Create / Edit Sheet with Live Bauhaus Preview
+// MARK: - Folder Create / Edit Sheet (10 Curated Bauhaus Colors)
 
 struct FolderEditorSheet: View {
     enum Mode {
@@ -793,7 +898,7 @@ struct FolderEditorSheet: View {
 
         var title: String {
             switch self {
-            case .create: return "新建包豪斯收藏夹"
+            case .create: return "新建收藏夹"
             case .edit: return "编辑收藏夹"
             }
         }
@@ -815,26 +920,20 @@ struct FolderEditorSheet: View {
     @State private var name = ""
     @State private var selectedTheme: BauhausPocketTheme = .persimmon
 
+    private let colorColumns = Array(repeating: GridItem(.flexible(), spacing: 12), count: 5)
+
     var body: some View {
         NavigationStack {
             Form {
                 Section("实时预览") {
-                    VStack {
-                        let previewFolder = CollectionFolder(
-                            name: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名档案袋" : name,
-                            iconName: "folder.fill",
-                            colorHex: selectedTheme.storageHex,
-                            sortOrder: previewIndex
-                        )
-                        BauhausFolderCard(
-                            index: previewIndex,
-                            folder: previewFolder,
-                            items: [],
-                            style: .shelf
-                        )
-                        .frame(maxWidth: 260)
-                    }
-                    .frame(maxWidth: .infinity)
+                    BauhausSidePullFolderCard(
+                        index: previewIndex,
+                        title: name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名文件夹" : name,
+                        subtitle: "0 条",
+                        badgeText: "自定义",
+                        theme: selectedTheme,
+                        items: []
+                    )
                     .padding(.vertical, 6)
                     .listRowBackground(Color.clear)
                 }
@@ -843,38 +942,41 @@ struct FolderEditorSheet: View {
                     TextField("如：AI 灵感 / 设计参考 / 穿搭", text: $name)
                 }
 
-                Section("包豪斯四色档案袋") {
-                    ForEach(BauhausPocketTheme.allCases) { theme in
-                        Button {
-                            selectedTheme = theme
-                        } label: {
-                            HStack(spacing: 12) {
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [theme.topColor, theme.bottomColor],
-                                            startPoint: .top,
-                                            endPoint: .bottom
+                Section("包豪斯 / 瑞士 10 色档案袋（\(selectedTheme.displayName)）") {
+                    LazyVGrid(columns: colorColumns, spacing: 12) {
+                        ForEach(BauhausPocketTheme.allCases) { theme in
+                            Button {
+                                selectedTheme = theme
+                            } label: {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(
+                                            LinearGradient(
+                                                colors: [theme.topColor, theme.bottomColor],
+                                                startPoint: .top,
+                                                endPoint: .bottom
+                                            )
                                         )
-                                    )
-                                    .frame(width: 28, height: 22)
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(.primary.opacity(0.12), lineWidth: 0.5)
-                                    )
+                                        .frame(height: 40)
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .stroke(
+                                                    selectedTheme == theme ? Color.primary : Color.primary.opacity(0.14),
+                                                    lineWidth: selectedTheme == theme ? 2.2 : 0.6
+                                                )
+                                        )
 
-                                Text(theme.displayName)
-                                    .foregroundStyle(.primary)
-
-                                Spacer()
-
-                                if selectedTheme == theme {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(Color.accentColor)
+                                    if selectedTheme == theme {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundStyle(theme.primaryTextColor)
+                                    }
                                 }
                             }
+                            .buttonStyle(.plain)
                         }
                     }
+                    .padding(.vertical, 6)
                 }
             }
             .navigationTitle(mode.title)

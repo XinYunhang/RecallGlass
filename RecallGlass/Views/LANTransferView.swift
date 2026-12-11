@@ -20,6 +20,7 @@ struct LANTransferView: View {
 
     var preselectedItem: CollectedItem? = nil
     var initialMode: TransferMode = .pcWeb
+    var embeddedInTab: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -39,73 +40,98 @@ struct LANTransferView: View {
     @State private var didInitializeMode = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                Section {
-                    Picker("互传模式", selection: $mode) {
-                        ForEach(TransferMode.allCases) { m in
-                            Text(m.rawValue).tag(m)
+        if embeddedInTab {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("分享导入")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .tracking(-0.3)
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 40)
+                        .glassEffect(.regular, in: Capsule())
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+                .padding(.bottom, 6)
+
+                transferList
+                    .contentMargins(.bottom, 120, for: .scrollContent)
+            }
+        } else {
+            NavigationStack {
+                transferList
+                    .background(LiquidHeaderBackdrop())
+                    .navigationTitle("局域网与有线互传")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("完成") {
+                                dismiss()
+                            }
                         }
                     }
-                    .pickerStyle(.segmented)
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-                }
+            }
+            .presentationDetents([.medium, .fraction(0.88)])
+        }
+    }
 
-                switch mode {
-                case .pcWeb:
-                    pcWebSections
-                case .wiredUSB:
-                    wiredUSBSections
-                case .iosP2P:
-                    iosP2PSections
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(LiquidHeaderBackdrop())
-            .navigationTitle("局域网与有线互传")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") {
-                        dismiss()
+    private var transferList: some View {
+        List {
+            Section {
+                Picker("互传模式", selection: $mode) {
+                    ForEach(TransferMode.allCases) { m in
+                        Text(m.rawValue).tag(m)
                     }
                 }
+                .pickerStyle(.segmented)
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
             }
-            .fileImporter(
-                isPresented: $showFileImporter,
-                allowedContentTypes: [.item],
-                allowsMultipleSelection: true
-            ) { result in
-                if case .success(let urls) = result {
-                    Task {
-                        await wired.importSelectedFiles(urls: urls, modelContext: modelContext)
-                    }
-                }
-            }
-            .onAppear {
-                UIApplication.shared.isIdleTimerDisabled = true
-                if !didInitializeMode {
-                    didInitializeMode = true
-                    mode = initialMode
-                    if let preselectedItem {
-                        selectedItemIDs = [preselectedItem.id]
-                        exportScope = .selected
-                    }
-                }
-                wired.refreshLists()
-                syncActiveMode(mode)
-            }
-            .onChange(of: mode) { _, newMode in
-                syncActiveMode(newMode)
-            }
-            .onDisappear {
-                UIApplication.shared.isIdleTimerDisabled = false
-                webServer.stop()
-                manager.stop()
+
+            switch mode {
+            case .pcWeb:
+                pcWebSections
+            case .wiredUSB:
+                wiredUSBSections
+            case .iosP2P:
+                iosP2PSections
             }
         }
-        .presentationDetents([.medium, .fraction(0.88)])
+        .scrollContentBackground(.hidden)
+        .fileImporter(
+            isPresented: $showFileImporter,
+            allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result {
+                Task {
+                    await wired.importSelectedFiles(urls: urls, modelContext: modelContext)
+                }
+            }
+        }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = true
+            if !didInitializeMode {
+                didInitializeMode = true
+                mode = initialMode
+                if let preselectedItem {
+                    selectedItemIDs = [preselectedItem.id]
+                    exportScope = .selected
+                }
+            }
+            wired.refreshLists()
+            syncActiveMode(mode)
+        }
+        .onChange(of: mode) { _, newMode in
+            syncActiveMode(newMode)
+        }
+        .onDisappear {
+            UIApplication.shared.isIdleTimerDisabled = false
+            webServer.stop()
+            manager.stop()
+        }
     }
 
     // MARK: - 1. 电脑网页
