@@ -23,20 +23,21 @@ struct LivePhotoMediaView: View {
 
     var body: some View {
         ZStack {
+            Color(red: 0.067, green: 0.075, blue: 0.094)
+
             if !animatedFrames.isEmpty {
                 AnimatedImageView(images: animatedFrames, duration: animatedDuration)
-                    .aspectRatio(asset.aspectRatio, contentMode: .fit)
             } else {
                 CachedLocalImage(
                     localPath: asset.localImagePath,
                     remoteURL: asset.remoteImageURL,
-                    contentMode: .fit
+                    contentMode: .fit,
+                    maxPixelSize: 1400
                 )
             }
 
             if let player {
                 BorderlessPlayerLayerView(player: player)
-                    .aspectRatio(asset.aspectRatio, contentMode: .fit)
                     .opacity(isPlayingLive ? 1 : 0)
                     .animation(.easeInOut(duration: 0.22), value: isPlayingLive)
                     .allowsHitTesting(false)
@@ -44,75 +45,28 @@ struct LivePhotoMediaView: View {
 
             if showOverlayControls {
                 VStack {
-                    HStack {
-                        Button {
-                            togglePlayback()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: isPlayingLive ? "livephoto.play" : "livephoto")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .symbolEffect(.pulse, isActive: isPlayingLive)
-                                Text("LIVE")
-                                    .font(.system(size: 11, weight: .bold))
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-
-                        Spacer()
-
-                        HStack(spacing: 6) {
-                            if hasMotionVideo {
-                                Button {
-                                    isMuted.toggle()
-                                    player?.isMuted = isMuted
-                                } label: {
-                                    Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 28, height: 28)
-                                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            if let onSaveLivePhoto {
-                                Button {
-                                    onSaveLivePhoto(asset)
-                                } label: {
-                                    Image(systemName: "square.and.arrow.down")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(width: 28, height: 28)
-                                        .glassEffect(.regular.tint(.black.opacity(0.35)).interactive(), in: Circle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .padding(10)
-
                     Spacer()
 
                     if asset.isLikelyLiveMissingMotion && !hasMotionVideo && animatedFrames.isEmpty {
                         HStack {
-                            Text("缺失动态轨 · 点右上角「··· → 重新提取媒体」尝试补全")
+                            Text("缺失动态轨 · 点右上角「··· → 重新提取媒体」补全")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(.white.opacity(0.92))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 5)
+                                .glassEffect(.regular.tint(.black.opacity(0.42)), in: Capsule())
                             Spacer()
                         }
-                        .padding(10)
+                        .padding(.horizontal, 10)
                     }
+
+                    bottomLiveControlDock
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, 10)
                 }
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: showOverlayControls ? 16 : 0, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: showOverlayControls ? 18 : 0, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture {
             if let onOpenLightbox {
@@ -123,7 +77,7 @@ struct LivePhotoMediaView: View {
         }
         .task(id: "\(asset.id)|\(asset.localVideoPath ?? "")|\(asset.remoteVideoURL ?? "")") {
             syncExternalControls()
-            loadAnimatedFramesIfApplicable()
+            await loadAnimatedFramesIfApplicable()
             preparePlayerIfNeeded()
             if hasMotionVideo && !effectivePaused {
                 startLivePlayback()
@@ -153,6 +107,72 @@ struct LivePhotoMediaView: View {
             isMuted = newValue
             player?.isMuted = newValue
         }
+    }
+
+    private var bottomLiveControlDock: some View {
+        HStack(spacing: 10) {
+            Button {
+                togglePlayback()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: isPlayingLive ? "livephoto.play" : "livephoto")
+                        .font(.system(size: 12, weight: .semibold))
+                        .symbolEffect(.pulse, isActive: isPlayingLive)
+                    Text("LIVE")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+
+            Spacer()
+
+            if hasMotionVideo {
+                Button {
+                    isMuted.toggle()
+                    player?.isMuted = isMuted
+                } label: {
+                    Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let onSaveLivePhoto {
+                Button {
+                    onSaveLivePhoto(asset)
+                } label: {
+                    Image(systemName: "arrow.down.to.line")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+
+            if let onOpenLightbox {
+                Button {
+                    onOpenLightbox()
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .glassEffect(.regular.tint(.black.opacity(0.45)), in: Capsule())
     }
 
     private var effectivePaused: Bool {
@@ -219,15 +239,27 @@ struct LivePhotoMediaView: View {
         self.player = queue
     }
 
-    private func loadAnimatedFramesIfApplicable() {
+    private func loadAnimatedFramesIfApplicable() async {
         guard animatedFrames.isEmpty,
-              let fileURL = AppGroupConfig.resolveMediaURL(relativePath: asset.localImagePath),
-              let data = try? Data(contentsOf: fileURL),
-              let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+              let fileURL = AppGroupConfig.resolveMediaURL(relativePath: asset.localImagePath) else {
             return
         }
+        let decoded = await Task.detached(priority: .userInitiated) {
+            Self.decodeAnimatedFrames(from: fileURL)
+        }.value
+        if let decoded {
+            animatedFrames = decoded.frames
+            animatedDuration = decoded.duration
+        }
+    }
+
+    nonisolated private static func decodeAnimatedFrames(from fileURL: URL) -> (frames: [UIImage], duration: Double)? {
+        guard let data = try? Data(contentsOf: fileURL),
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
         let count = CGImageSourceGetCount(source)
-        guard count > 1 else { return }
+        guard count > 1 else { return nil }
 
         var frames: [UIImage] = []
         var totalDuration = 0.0
@@ -237,13 +269,11 @@ struct LivePhotoMediaView: View {
                 totalDuration += frameDelay(source: source, index: i)
             }
         }
-        if frames.count > 1 {
-            animatedFrames = frames
-            animatedDuration = max(totalDuration, 0.5)
-        }
+        guard frames.count > 1 else { return nil }
+        return (frames, max(totalDuration, 0.5))
     }
 
-    private func frameDelay(source: CGImageSource, index: Int) -> Double {
+    nonisolated private static func frameDelay(source: CGImageSource, index: Int) -> Double {
         guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
             return 0.08
         }

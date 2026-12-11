@@ -41,24 +41,23 @@ struct LANTransferView: View {
 
     var body: some View {
         if embeddedInTab {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("分享导入")
-                        .font(.system(size: 18, weight: .bold, design: .rounded))
-                        .tracking(-0.3)
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 18)
-                        .frame(height: 40)
-                        .glassEffect(.regular, in: Capsule())
-                    Spacer()
+            transferList
+                .contentMargins(.top, 56, for: .scrollContent)
+                .contentMargins(.bottom, 24, for: .scrollContent)
+                .overlay(alignment: .top) {
+                    ProgressiveBlurTopHeader {
+                        HStack {
+                            Text("分享导入")
+                                .font(.system(size: 18, weight: .bold, design: .rounded))
+                                .tracking(-0.3)
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 18)
+                                .frame(height: 40)
+                                .glassEffect(.regular, in: Capsule())
+                            Spacer()
+                        }
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 6)
-
-                transferList
-                    .contentMargins(.bottom, 120, for: .scrollContent)
-            }
         } else {
             NavigationStack {
                 transferList

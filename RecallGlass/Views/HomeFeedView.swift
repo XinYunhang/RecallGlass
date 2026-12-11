@@ -7,6 +7,7 @@ struct HomeFeedView: View {
         case feed
         case transfer
         case folders
+        case add
     }
 
     @Environment(\.modelContext) private var modelContext
@@ -15,6 +16,7 @@ struct HomeFeedView: View {
     @Query(sort: \CollectionFolder.sortOrder) private var folders: [CollectionFolder]
 
     @State private var selectedTab: AppTab = .feed
+    @State private var lastContentTab: AppTab = .feed
     @State private var activeFilter: FeedFilter = .all
     @State private var isSearchExpanded = false
     @State private var searchQuery = ""
@@ -39,21 +41,47 @@ struct HomeFeedView: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
-                LiquidHeaderBackdrop()
+                TabView(selection: $selectedTab) {
+                    Tab("瀑布流", systemImage: "square.grid.2x2", value: AppTab.feed) {
+                        ZStack {
+                            LiquidHeaderBackdrop()
+                            feedTabContent
+                        }
+                    }
 
-                switch selectedTab {
-                case .feed:
-                    feedTabContent
-                case .transfer:
-                    LANTransferView(embeddedInTab: true)
-                case .folders:
-                    FoldersTabView { entry, themeIndex, rect in
-                        openedFolder = OpenedFolderSession(entry: entry, themeIndex: themeIndex, originRect: rect)
+                    Tab("分享导入", systemImage: "arrow.up.arrow.down", value: AppTab.transfer) {
+                        ZStack {
+                            LiquidHeaderBackdrop()
+                            LANTransferView(embeddedInTab: true)
+                        }
+                    }
+
+                    Tab("文件夹", systemImage: "folder", value: AppTab.folders) {
+                        ZStack {
+                            LiquidHeaderBackdrop()
+                            FoldersTabView { entry, themeIndex, rect in
+                                openedFolder = OpenedFolderSession(entry: entry, themeIndex: themeIndex, originRect: rect)
+                            }
+                        }
+                    }
+
+                    Tab("添加", systemImage: "plus", value: AppTab.add, role: .search) {
+                        Color.clear
+                    }
+                }
+                .tint(SwissEditorialPalette.inkCapsule)
+                .tabBarMinimizeBehavior(.onScrollDown)
+                .onChange(of: selectedTab) { oldValue, newValue in
+                    if newValue == .add {
+                        selectedTab = (oldValue == .add) ? lastContentTab : oldValue
+                        openAddSheet()
+                    } else {
+                        lastContentTab = newValue
                     }
                 }
 
                 if let session = openedFolder {
-                    FolderMorphOverlayView(
+                    FolderUnfoldOverlayView(
                         session: session,
                         onClose: { openedFolder = nil },
                         onSelectTag: { selectedTag in
@@ -65,14 +93,6 @@ struct HomeFeedView: View {
                         }
                     )
                     .zIndex(200)
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if openedFolder == nil {
-                    floatingBottomDock
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 12)
-                        .zIndex(100)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -100,7 +120,7 @@ struct HomeFeedView: View {
                         openedFolder = OpenedFolderSession(
                             entry: .custom(folder),
                             themeIndex: idx,
-                            originRect: CGRect(x: 20, y: 180, width: 320, height: 132)
+                            originRect: CGRect(x: 16, y: 180, width: 340, height: 132)
                         )
                     }
                 }
@@ -154,88 +174,47 @@ struct HomeFeedView: View {
         }
     }
 
-    // MARK: - Tab 0: Home Masonry Feed
+    // MARK: - Tab 0: Home Masonry Feed (Progressive Gaussian Blur Header + Full-Bleed Scroll)
+
+    private var feedHeaderTopPadding: CGFloat {
+        var top: CGFloat = 62
+        if isSearchExpanded { top += 50 }
+        if activeFilter != .all, activeFilterLabel != nil { top += 38 }
+        return top
+    }
 
     private var feedTabContent: some View {
-        VStack(spacing: 0) {
-            topLiquidBar
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-                .padding(.bottom, 10)
-
-            if isSearchExpanded {
-                inlineSearchBar
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
-
-            if activeFilter != .all, let filterLabel = activeFilterLabel {
-                HStack {
-                    Button {
-                        withAnimation(.spring(response: 0.25)) {
-                            activeFilter = .all
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(SwissEditorialPalette.persimmon)
-                                .frame(width: 6, height: 6)
-                            Text(filterLabel)
-                                .font(.system(size: 13, weight: .semibold))
-                            Image(systemName: "xmark")
-                                .font(.system(size: 10.5, weight: .bold))
-                                .foregroundStyle(.secondary)
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .glassEffect(.regular.interactive(), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer()
+        ScrollView {
+            VStack(spacing: 8) {
+                if !importManager.activeTasks.isEmpty {
+                    silentImportProgressStack
+                        .padding(.horizontal, 16)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
-                .transition(.move(edge: .top).combined(with: .opacity))
-            }
 
-            if !importManager.activeTasks.isEmpty {
-                silentImportProgressStack
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+                if let clip = detectedClipboardText {
+                    clipboardBanner(rawText: clip)
+                        .padding(.horizontal, 16)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
 
-            if let clip = detectedClipboardText {
-                clipboardBanner(rawText: clip)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
+                if let bannerMessage {
+                    Text(bannerMessage)
+                        .font(.system(size: 12.5, weight: .medium))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .glassEffect(.regular, in: Capsule())
+                }
 
-            if let bannerMessage {
-                Text(bannerMessage)
-                    .font(.system(size: 12.5, weight: .medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .glassEffect(.regular, in: Capsule())
-                    .padding(.bottom, 6)
-            }
-
-            ScrollView {
                 if filteredItems.isEmpty {
                     if !allItems.isEmpty && activeFilter == .all && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         allFiledSummaryCard
-                            .padding(.top, 24)
+                            .padding(.top, 18)
                             .padding(.horizontal, 20)
-                            .padding(.bottom, 124)
                     } else {
                         emptyStateView
-                            .padding(.top, 64)
+                            .padding(.top, 56)
                             .padding(.horizontal, 28)
-                            .padding(.bottom, 124)
                     }
                 } else {
                     MasonryGrid(items: filteredItems, spacing: 10, heightEstimate: { item in
@@ -304,15 +283,57 @@ struct HomeFeedView: View {
                         }
                     }
                     .padding(.horizontal, 12)
-                    .padding(.top, 2)
-                    .padding(.bottom, 124)
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .padding(.top, feedHeaderTopPadding)
+            .padding(.bottom, 28)
+        }
+        .scrollClipDisabled()
+        .scrollDismissesKeyboard(.interactively)
+        .overlay(alignment: .top) {
+            ProgressiveBlurTopHeader {
+                VStack(spacing: 8) {
+                    topLiquidBar
+
+                    if isSearchExpanded {
+                        inlineSearchBar
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    if activeFilter != .all, let filterLabel = activeFilterLabel {
+                        HStack {
+                            Button {
+                                withAnimation(.spring(response: 0.25)) {
+                                    activeFilter = .all
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(SwissEditorialPalette.persimmon)
+                                        .frame(width: 6, height: 6)
+                                    Text(filterLabel)
+                                        .font(.system(size: 13, weight: .semibold))
+                                    Image(systemName: "xmark")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .foregroundStyle(.primary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .glassEffect(.regular.interactive(), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+
+                            Spacer()
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+                }
+            }
         }
     }
 
-    // MARK: - Top Header (Image 0: Compact Short "Recall" Pill)
+    // MARK: - Top Header (Compact Short "Recall" Pill)
 
     private var topLiquidBar: some View {
         GlassEffectContainer(spacing: 12) {
@@ -377,69 +398,6 @@ struct HomeFeedView: View {
                 }
             }
         }
-    }
-
-    // MARK: - Fixed Bottom Floating Liquid Glass Dock (Image 3)
-
-    private var floatingBottomDock: some View {
-        GlassEffectContainer(spacing: 14) {
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    dockTabButton(icon: "square.grid.2x2", tab: .feed, accessibilityLabel: "瀑布流")
-                    dockTabButton(icon: "arrow.up.arrow.down", tab: .transfer, accessibilityLabel: "分享导入")
-                    dockTabButton(icon: "folder", tab: .folders, accessibilityLabel: "文件夹")
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 6)
-                .glassEffect(.regular, in: Capsule())
-
-                Spacer(minLength: 8)
-
-                // Dedicated non-passthrough touch shield so tapping '+' never hits cards underneath
-                ZStack {
-                    Color.black.opacity(0.001)
-                        .frame(width: 72, height: 72)
-                        .contentShape(Circle())
-                        .onTapGesture {
-                            openAddSheet()
-                        }
-
-                    Button {
-                        openAddSheet()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 22, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 54, height: 54)
-                            .contentShape(Circle())
-                            .glassEffect(.regular.interactive(), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-    }
-
-    private func dockTabButton(icon: String, tab: AppTab, accessibilityLabel: String) -> some View {
-        let isActive = selectedTab == tab
-        return Button {
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                selectedTab = tab
-            }
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: 16.5, weight: isActive ? .semibold : .medium))
-                .foregroundStyle(isActive ? SwissEditorialPalette.inkCapsuleText : Color.primary)
-                .frame(width: 52, height: 40)
-                .background {
-                    if isActive {
-                        Capsule().fill(SwissEditorialPalette.inkCapsule)
-                    }
-                }
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityLabel)
     }
 
     // MARK: - Helper Views & State

@@ -13,7 +13,8 @@ struct CollectionCardView: View {
                             CachedLocalImage(
                                 localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
                                 remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
-                                contentMode: .fill
+                                contentMode: .fill,
+                                maxPixelSize: 480
                             )
                         }
                         .clipped()
@@ -55,7 +56,8 @@ struct CollectionCardView: View {
                     CachedLocalImage(
                         localPath: item.authorAvatarLocalPath,
                         remoteURL: item.authorAvatarRemoteURL,
-                        contentMode: .fill
+                        contentMode: .fill,
+                        maxPixelSize: 96
                     )
                     .frame(width: 16, height: 16)
                     .clipShape(Circle())
@@ -109,7 +111,8 @@ struct CollectionCardView: View {
                 .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(.white)
                 .frame(width: 24, height: 24)
-                .glassEffect(.regular.tint(.black.opacity(0.35)), in: Circle())
+                .background(.black.opacity(0.46), in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.5))
         } else if item.hasLivePhoto {
             HStack(spacing: 3) {
                 Image(systemName: "livephoto")
@@ -120,7 +123,8 @@ struct CollectionCardView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
+            .background(.black.opacity(0.46), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.5))
         } else if item.mediaItems.count > 1 {
             HStack(spacing: 3) {
                 Image(systemName: "square.stack.fill")
@@ -131,7 +135,8 @@ struct CollectionCardView: View {
             .foregroundStyle(.white)
             .padding(.horizontal, 7)
             .padding(.vertical, 3.5)
-            .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
+            .background(.black.opacity(0.46), in: Capsule())
+            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.5))
         }
     }
 }

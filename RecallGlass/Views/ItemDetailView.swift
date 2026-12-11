@@ -32,86 +32,105 @@ struct ItemDetailView: View {
         !item.mediaItems.isEmpty
     }
 
+    private var currentAsset: MediaAsset? {
+        if item.mediaItems.indices.contains(heroIndex) {
+            return item.mediaItems[heroIndex]
+        }
+        return item.mediaItems.first
+    }
+
+    private var mediaKindSubtitle: String {
+        guard let asset = currentAsset else { return "" }
+        switch asset.kind {
+        case .video: return " · 视频"
+        case .livePhoto: return " · 实况"
+        case .staticImage: return item.mediaItems.count > 1 ? " · \(item.mediaItems.count) 图" : " · 图文"
+        }
+    }
+
     var body: some View {
-        ZStack(alignment: .top) {
-            SwissEditorialPalette.canvas
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            let contentWidth = max(geo.size.width - 32, 240)
+            let aspect = max(currentAsset?.aspectRatio ?? 1.0, 0.56)
+            let showcaseHeight = min(max(contentWidth / aspect, 220), 460)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    if hasHeroMedia {
-                        fullBleedHeroSection
-                    } else {
-                        Color.clear.frame(height: 62)
+            ZStack(alignment: .top) {
+                LiquidHeaderBackdrop()
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if hasHeroMedia {
+                            adaptiveMediaShowcase(height: showcaseHeight)
+                        }
+
+                        // Pure Swiss Editorial Canvas (directly on paper dot-grid, zero boxed wrappers)
+                        VStack(alignment: .leading, spacing: 16) {
+                            editorialHeadlineSection
+
+                            if !item.bodyText.isEmpty {
+                                Text(item.bodyText)
+                                    .font(.system(size: 16, weight: .regular))
+                                    .lineSpacing(6.5)
+                                    .foregroundStyle(.primary.opacity(0.92))
+                                    .textSelection(.enabled)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+
+                            if let quote = item.quotedPost {
+                                editorialCalloutBlock(
+                                    title: "\(quote.authorName)\(quote.authorHandle.isEmpty ? "" : " @\(quote.authorHandle)")",
+                                    text: quote.text
+                                )
+                            }
+
+                            if !item.highlights.isEmpty {
+                                highlightsSection
+                            }
+
+                            personalNoteSection
+
+                            if !item.hashtags.isEmpty {
+                                hashtagFlowSection
+                            }
+
+                            if let bgmTitle = item.bgmTitle, !bgmTitle.isEmpty, hasBGM {
+                                bgmPill(title: bgmTitle, author: item.bgmAuthor)
+                            }
+
+                            Divider()
+                                .overlay(SwissEditorialPalette.hairline)
+                                .padding(.top, 2)
+
+                            ItemChatSectionView(item: item, controller: chatController) {
+                                showSettings = true
+                            }
+                        }
+                        .padding(.horizontal, 20)
                     }
-
-                    // Image 1 Pure Swiss Editorial Canvas (directly on paper, zero nested gray boxes around prose)
-                    VStack(alignment: .leading, spacing: 16) {
-                        editorialHeadlineSection
-
-                        if !item.bodyText.isEmpty {
-                            Text(item.bodyText)
-                                .font(.system(size: 16, weight: .regular))
-                                .lineSpacing(6.5)
-                                .foregroundStyle(.primary.opacity(0.92))
-                                .textSelection(.enabled)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-
-                        if let quote = item.quotedPost {
-                            editorialCalloutBlock(
-                                title: "\(quote.authorName)\(quote.authorHandle.isEmpty ? "" : " @\(quote.authorHandle)")",
-                                text: quote.text
-                            )
-                        }
-
-                        if !item.highlights.isEmpty {
-                            highlightsSection
-                        }
-
-                        personalNoteSection
-
-                        if !item.hashtags.isEmpty {
-                            hashtagFlowSection
-                        }
-
-                        if let bgmTitle = item.bgmTitle, !bgmTitle.isEmpty, hasBGM {
-                            bgmPill(title: bgmTitle, author: item.bgmAuthor)
-                        }
-
-                        Divider()
-                            .overlay(SwissEditorialPalette.hairline)
-                            .padding(.top, 2)
-
-                        ItemChatSectionView(item: item, controller: chatController) {
-                            showSettings = true
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, hasHeroMedia ? 20 : 12)
+                    .padding(.top, 60)
                     .padding(.bottom, 28)
                 }
-            }
-            .ignoresSafeArea(edges: hasHeroMedia ? .top : [])
-            .scrollDismissesKeyboard(.interactively)
-
-            // Floating translucent Liquid Glass Back & LIVE/Action bar over hero or canvas
-            floatingTopChrome
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
-
-            if let toastMessage {
-                VStack {
-                    Spacer()
-                    Text(toastMessage)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .glassEffect(.regular, in: Capsule())
-                        .padding(.bottom, 76)
+                .scrollClipDisabled()
+                .scrollDismissesKeyboard(.interactively)
+                .overlay(alignment: .top) {
+                    ProgressiveBlurTopHeader {
+                        floatingTopChrome
+                    }
                 }
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+
+                if let toastMessage {
+                    VStack {
+                        Spacer()
+                        Text(toastMessage)
+                            .font(.system(size: 13, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                            .glassEffect(.regular, in: Capsule())
+                            .padding(.bottom, 76)
+                    }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -144,30 +163,48 @@ struct ItemDetailView: View {
         }
     }
 
-    // MARK: - Image 1 Edge-to-Edge Full-Bleed Hero Media
+    // MARK: - Design C Adaptive Uncropped Media Showcase (No Collision, Separated Controls)
 
-    private var fullBleedHeroSection: some View {
-        ZStack(alignment: .bottomTrailing) {
+    @ViewBuilder
+    private func adaptiveMediaShowcase(height: CGFloat) -> some View {
+        VStack(spacing: 10) {
             TabView(selection: $heroIndex) {
                 ForEach(Array(item.mediaItems.enumerated()), id: \.element.id) { idx, asset in
                     heroSlide(asset: asset, index: idx)
                         .tag(idx)
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: item.mediaItems.count > 1 ? .automatic : .never))
-            .frame(height: 360)
-            .clipped()
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .frame(height: height)
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
+            )
+            .padding(.horizontal, 16)
 
-            // Subtle bottom media indicator if multiple items
             if item.mediaItems.count > 1 {
-                Text("\(heroIndex + 1) / \(item.mediaItems.count)")
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .glassEffect(.regular.tint(.black.opacity(0.35)), in: Capsule())
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 12)
+                HStack(spacing: 8) {
+                    Spacer()
+
+                    HStack(spacing: 5) {
+                        ForEach(0..<min(item.mediaItems.count, 10), id: \.self) { idx in
+                            Circle()
+                                .fill(idx == heroIndex ? SwissEditorialPalette.persimmon : Color.primary.opacity(0.2))
+                                .frame(width: idx == heroIndex ? 6.5 : 5, height: idx == heroIndex ? 6.5 : 5)
+                        }
+                    }
+
+                    Text("\(heroIndex + 1) / \(item.mediaItems.count)")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(SwissEditorialPalette.subtleSurface, in: Capsule())
+
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
             }
         }
     }
@@ -176,23 +213,54 @@ struct ItemDetailView: View {
     private func heroSlide(asset: MediaAsset, index: Int) -> some View {
         switch asset.kind {
         case .staticImage:
-            CachedLocalImage(
-                localPath: asset.localImagePath,
-                remoteURL: asset.remoteImageURL,
-                contentMode: .fill,
-                maxPixelSize: 1600
-            )
-            .frame(maxWidth: .infinity, maxHeight: 360)
-            .clipped()
-            .contentShape(Rectangle())
-            .onTapGesture {
-                lightboxIndex = index
+            ZStack(alignment: .bottomTrailing) {
+                Color(red: 0.067, green: 0.075, blue: 0.094)
+
+                CachedLocalImage(
+                    localPath: asset.localImagePath,
+                    remoteURL: asset.remoteImageURL,
+                    contentMode: .fit,
+                    maxPixelSize: 1600
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    lightboxIndex = index
+                }
+
+                HStack(spacing: 10) {
+                    Button {
+                        Task { await saveSingleAsset(asset) }
+                    } label: {
+                        Image(systemName: "arrow.down.to.line")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        lightboxIndex = index
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .glassEffect(.regular.tint(.black.opacity(0.45)), in: Capsule())
+                .padding(10)
             }
 
         case .livePhoto:
             LivePhotoMediaView(
                 asset: asset,
-                showOverlayControls: false,
+                showOverlayControls: true,
                 onSaveLivePhoto: { liveAsset in
                     Task { await saveSingleAsset(liveAsset) }
                 },
@@ -200,61 +268,48 @@ struct ItemDetailView: View {
                     lightboxIndex = index
                 }
             )
-            .frame(maxWidth: .infinity, maxHeight: 360)
-            .clipped()
 
         case .video:
             VideoMediaView(
                 asset: asset,
+                showOverlayControls: true,
                 onSaveVideo: { vidAsset in
                     Task { await saveSingleAsset(vidAsset) }
+                },
+                onOpenLightbox: {
+                    lightboxIndex = index
                 }
             )
-            .frame(maxWidth: .infinity, maxHeight: 360)
-            .clipped()
         }
     }
 
-    // MARK: - Image 1 Floating Glass Chrome (`<` + `LIVE` + `...`)
+    // MARK: - Design C Progressive Blur Top Chrome (`<` + `Platform · Kind` + `...`)
 
     private var floatingTopChrome: some View {
-        let currentAsset = item.mediaItems.indices.contains(heroIndex) ? item.mediaItems[heroIndex] : item.mediaItems.first
-        return GlassEffectContainer(spacing: 10) {
+        GlassEffectContainer(spacing: 10) {
             HStack(spacing: 8) {
                 Button {
                     dismiss()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(hasHeroMedia ? .white : .primary)
+                        .foregroundStyle(.primary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .glassEffect(
-                            hasHeroMedia ? .regular.tint(.black.opacity(0.28)).interactive() : .regular.interactive(),
-                            in: Circle()
-                        )
+                        .glassEffect(.regular.interactive(), in: Circle())
                 }
                 .buttonStyle(.plain)
 
                 Spacer()
 
-                if let currentAsset, currentAsset.kind == .livePhoto {
-                    Button {
-                        lightboxIndex = heroIndex
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "livephoto")
-                                .font(.system(size: 11, weight: .semibold))
-                            Text("LIVE")
-                                .font(.system(size: 11, weight: .bold))
-                        }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 11)
-                        .frame(height: 36)
-                        .glassEffect(.regular.tint(.black.opacity(0.32)).interactive(), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
+                Text("\(item.platform.displayName)\(mediaKindSubtitle)")
+                    .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                    .foregroundStyle(.primary)
+                    .padding(.horizontal, 14)
+                    .frame(height: 36)
+                    .glassEffect(.regular, in: Capsule())
+
+                Spacer()
 
                 Menu {
                     Button {
@@ -327,19 +382,16 @@ struct ItemDetailView: View {
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(hasHeroMedia ? .white : .primary)
+                        .foregroundStyle(.primary)
                         .frame(width: 40, height: 40)
                         .contentShape(Circle())
-                        .glassEffect(
-                            hasHeroMedia ? .regular.tint(.black.opacity(0.28)).interactive() : .regular.interactive(),
-                            in: Circle()
-                        )
+                        .glassEffect(.regular.interactive(), in: Circle())
                 }
             }
         }
     }
 
-    // MARK: - Editorial Typography Sections (Image 1)
+    // MARK: - Editorial Typography Sections (Design C)
 
     private var editorialHeadlineSection: some View {
         let displayTitle: String = {

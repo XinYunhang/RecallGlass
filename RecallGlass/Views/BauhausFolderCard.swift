@@ -413,7 +413,7 @@ struct BauhausFolderCard: View {
                     localPath: localCover,
                     remoteURL: remoteCover,
                     contentMode: .fill,
-                    maxPixelSize: 360
+                    maxPixelSize: 320
                 )
             } else {
                 miniatureSwissTextCard(for: item)
@@ -674,17 +674,17 @@ struct BauhausSidePullFolderCard: View {
             if previews.count > 2 {
                 sidePrintCard(for: previews[2], width: cardW, height: cardH)
                     .rotationEffect(.degrees(10 + Double(spread) * 0.35))
-                    .offset(x: 10 + spread * 0.6, y: 5)
+                    .offset(x: 6 + spread * 0.6, y: 5)
             }
             if previews.count > 1 {
                 sidePrintCard(for: previews[1], width: cardW, height: cardH)
                     .rotationEffect(.degrees(4 + Double(spread) * 0.2))
-                    .offset(x: -10 + spread * 0.3, y: 2)
+                    .offset(x: -14 + spread * 0.3, y: 2)
             }
             if let first = previews.first {
                 sidePrintCard(for: first, width: cardW, height: cardH)
                     .rotationEffect(.degrees(-2))
-                    .offset(x: -32, y: 0)
+                    .offset(x: -36, y: 0)
             }
         }
         .animation(.spring(response: 0.28, dampingFraction: 0.76), value: isPressed)
@@ -702,7 +702,7 @@ struct BauhausSidePullFolderCard: View {
                     localPath: localCover,
                     remoteURL: remoteCover,
                     contentMode: .fill,
-                    maxPixelSize: 360
+                    maxPixelSize: 320
                 )
             } else {
                 VStack(alignment: .leading, spacing: 3) {

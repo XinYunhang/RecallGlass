@@ -48,6 +48,24 @@ enum SwissEditorialPalette {
     })
 }
 
+private enum DotGridTileCache {
+    static let lightTile: UIImage = makeTile(
+        dotColor: UIColor(red: 0.078, green: 0.090, blue: 0.106, alpha: 0.085)
+    )
+    static let darkTile: UIImage = makeTile(
+        dotColor: UIColor.white.withAlphaComponent(0.065)
+    )
+
+    private static func makeTile(dotColor: UIColor) -> UIImage {
+        let size = CGSize(width: 20, height: 20)
+        let renderer = UIGraphicsImageRenderer(size: size)
+        return renderer.image { ctx in
+            dotColor.setFill()
+            ctx.cgContext.fillEllipse(in: CGRect(x: 9.3, y: 9.3, width: 1.4, height: 1.4))
+        }
+    }
+}
+
 struct LiquidHeaderBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
 
@@ -56,25 +74,52 @@ struct LiquidHeaderBackdrop: View {
             SwissEditorialPalette.canvas
                 .ignoresSafeArea()
 
-            Canvas { context, size in
-                let step: CGFloat = 20
-                let dotColor = colorScheme == .dark
-                    ? Color.white.opacity(0.065)
-                    : Color(red: 0.078, green: 0.090, blue: 0.106).opacity(0.085)
-
-                var y: CGFloat = 10
-                while y < size.height {
-                    var x: CGFloat = 10
-                    while x < size.width {
-                        let rect = CGRect(x: x - 0.7, y: y - 0.7, width: 1.4, height: 1.4)
-                        context.fill(Path(ellipseIn: rect), with: .color(dotColor))
-                        x += step
-                    }
-                    y += step
-                }
-            }
-            .ignoresSafeArea()
+            Image(uiImage: colorScheme == .dark ? DotGridTileCache.darkTile : DotGridTileCache.lightTile)
+                .resizable(resizingMode: .tile)
+                .ignoresSafeArea()
         }
+    }
+}
+
+struct ProgressiveBlurTopHeader<Content: View>: View {
+    var extraTopPadding: CGFloat = 0
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                LinearGradient(
+                    colors: [
+                        SwissEditorialPalette.canvas.opacity(0.76),
+                        SwissEditorialPalette.canvas.opacity(0.42),
+                        SwissEditorialPalette.canvas.opacity(0.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            }
+            .mask(
+                LinearGradient(
+                    stops: [
+                        .init(color: .black, location: 0.0),
+                        .init(color: .black, location: 0.58),
+                        .init(color: .clear, location: 1.0)
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .ignoresSafeArea(edges: .top)
+            .allowsHitTesting(false)
+
+            content()
+                .padding(.horizontal, 16)
+                .padding(.top, 6 + extraTopPadding)
+                .padding(.bottom, 14)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
 }
 
