@@ -178,7 +178,7 @@ struct HomeFeedView: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.top, 4)
-                            .padding(.bottom, 116)
+                            .padding(.bottom, 124)
                         }
                     }
                     .scrollDismissesKeyboard(.interactively)
@@ -199,32 +199,12 @@ struct HomeFeedView: View {
                     .zIndex(200)
                 }
             }
-            .overlay(alignment: .bottomTrailing) {
+            .overlay(alignment: .bottom) {
                 if openedFolder == nil {
-                    // Dedicated non-passthrough touch shield so tapping '+' never hits cards underneath
-                    ZStack {
-                        Color.black.opacity(0.001)
-                            .frame(width: 72, height: 72)
-                            .contentShape(Circle())
-                            .onTapGesture {
-                                openAddSheet()
-                            }
-
-                        Button {
-                            openAddSheet()
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.system(size: 23, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .frame(width: 56, height: 56)
-                                .contentShape(Circle())
-                                .glassEffect(.regular.interactive(), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.trailing, 14)
-                    .padding(.bottom, 14)
-                    .zIndex(100)
+                    floatingBottomDock
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 12)
+                        .zIndex(100)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -327,28 +307,49 @@ struct HomeFeedView: View {
     }
 
     private var topLiquidBar: some View {
-        GlassEffectContainer(spacing: 24) {
-            HStack {
+        GlassEffectContainer(spacing: 12) {
+            HStack(spacing: 10) {
+                // Concept A Dual-Island Pill: Editorial wordmark + quick search trigger
                 Button {
-                    showDrawer = true
+                    withAnimation(.spring(response: 0.28)) {
+                        isSearchExpanded.toggle()
+                        if !isSearchExpanded { searchQuery = "" }
+                    }
                 } label: {
-                    Image(systemName: "sidebar.left")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
+                    HStack(spacing: 8) {
+                        Text("recall")
+                            .font(.system(size: 19, weight: .bold, design: .rounded))
+                            .tracking(-0.3)
+                            .foregroundStyle(.primary)
+
+                        Spacer(minLength: 4)
+
+                        Text(isSearchExpanded ? "收起搜索" : "搜索收藏")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Capsule())
+                    .glassEffect(.regular.interactive(), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    withAnimation(.spring(response: 0.28)) {
+                        isSearchExpanded.toggle()
+                        if !isSearchExpanded { searchQuery = "" }
+                    }
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(isSearchExpanded ? SwissEditorialPalette.persimmon : .primary)
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: Circle())
                 }
                 .buttonStyle(.plain)
-
-                Spacer()
-
-                Text("recall")
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
-                    .foregroundStyle(.primary)
-                    .tracking(0.4)
-
-                Spacer()
 
                 Menu {
                     Button {
@@ -367,7 +368,7 @@ struct HomeFeedView: View {
                     Button {
                         showLANTransfer = true
                     } label: {
-                        Label("局域网资源互传", systemImage: "wifi.circle")
+                        Label("有线与局域网互传", systemImage: "cable.connector")
                     }
 
                     Button {
@@ -379,7 +380,7 @@ struct HomeFeedView: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(.primary)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44)
                         .contentShape(Circle())
                         .glassEffect(.regular.interactive(), in: Circle())
                 }
@@ -387,32 +388,89 @@ struct HomeFeedView: View {
         }
     }
 
-    private var filterCapsuleBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            GlassEffectContainer(spacing: 12) {
-                HStack(spacing: 8) {
-                    Button {
+    private var floatingBottomDock: some View {
+        GlassEffectContainer(spacing: 14) {
+            HStack(spacing: 12) {
+                HStack(spacing: 6) {
+                    dockIconButton(
+                        icon: "square.grid.2x2",
+                        isActive: activeFilter == .all && !isSearchExpanded
+                    ) {
                         withAnimation(.spring(response: 0.28)) {
-                            isSearchExpanded.toggle()
-                            if !isSearchExpanded { searchQuery = "" }
+                            activeFilter = .all
+                            isSearchExpanded = false
+                            searchQuery = ""
                         }
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 12, weight: .medium))
-                            Text("搜索")
-                                .font(.system(size: 13, weight: .medium))
-                        }
-                        .foregroundStyle(.primary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 7)
-                        .glassEffect(
-                            isSearchExpanded ? .regular.tint(.cyan.opacity(0.35)).interactive() : .regular.interactive(),
-                            in: Capsule()
-                        )
+                    }
+
+                    NavigationLink(value: HomeRoute.folderGallery) {
+                        Image(systemName: "folder")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 38)
+                            .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
 
+                    dockIconButton(icon: "sidebar.left", isActive: showDrawer) {
+                        showDrawer = true
+                    }
+
+                    dockIconButton(icon: "arrow.left.arrow.right", isActive: showLANTransfer) {
+                        showLANTransfer = true
+                    }
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .glassEffect(.regular, in: Capsule())
+
+                Spacer(minLength: 4)
+
+                // Dedicated non-passthrough touch shield so tapping '+' never hits cards underneath
+                ZStack {
+                    Color.black.opacity(0.001)
+                        .frame(width: 72, height: 72)
+                        .contentShape(Circle())
+                        .onTapGesture {
+                            openAddSheet()
+                        }
+
+                    Button {
+                        openAddSheet()
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 22, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 54, height: 54)
+                            .contentShape(Circle())
+                            .glassEffect(.regular.interactive(), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+    }
+
+    private func dockIconButton(icon: String, isActive: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 16, weight: isActive ? .semibold : .medium))
+                .foregroundStyle(isActive ? SwissEditorialPalette.inkCapsuleText : .primary)
+                .frame(width: 44, height: 38)
+                .background {
+                    if isActive {
+                        Capsule().fill(SwissEditorialPalette.inkCapsule)
+                    }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var filterCapsuleBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            GlassEffectContainer(spacing: 10) {
+                HStack(spacing: 8) {
                     filterCapsule(title: "全部", isActive: activeFilter == .all) {
                         activeFilter = .all
                     }
@@ -512,7 +570,7 @@ struct HomeFeedView: View {
                     if case .running = task.state {
                         ProgressView(value: task.progress)
                             .progressViewStyle(.linear)
-                            .tint(.cyan)
+                            .tint(SwissEditorialPalette.persimmon)
                     }
                 }
                 .padding(.horizontal, 12)
@@ -522,6 +580,7 @@ struct HomeFeedView: View {
         }
     }
 
+    @ViewBuilder
     private func filterCapsule(
         title: String,
         icon: String? = nil,
@@ -533,21 +592,30 @@ struct HomeFeedView: View {
                 action()
             }
         } label: {
-            HStack(spacing: 4) {
-                if let icon {
+            HStack(spacing: 5) {
+                if isActive {
+                    Circle()
+                        .fill(SwissEditorialPalette.persimmon)
+                        .frame(width: 5, height: 5)
+                } else if let icon {
                     Image(systemName: icon)
                         .font(.system(size: 11, weight: .medium))
                 }
                 Text(title)
                     .font(.system(size: 13, weight: isActive ? .semibold : .medium))
             }
-            .foregroundStyle(.primary)
+            .foregroundStyle(isActive ? SwissEditorialPalette.inkCapsuleText : .primary)
             .padding(.horizontal, 13)
             .padding(.vertical, 7)
-            .glassEffect(
-                isActive ? .regular.tint(.cyan.opacity(0.32)).interactive() : .regular.interactive(),
-                in: Capsule()
-            )
+            .background {
+                if isActive {
+                    Capsule().fill(SwissEditorialPalette.inkCapsule)
+                } else {
+                    Capsule()
+                        .fill(.clear)
+                        .glassEffect(.regular.interactive(), in: Capsule())
+                }
+            }
         }
         .buttonStyle(.plain)
     }

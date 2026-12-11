@@ -2,66 +2,78 @@ import SwiftUI
 import UIKit
 import ImageIO
 
+enum SwissEditorialPalette {
+    static let canvas = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.051, green: 0.059, blue: 0.075, alpha: 1.0) // #0D0F13
+            : UIColor(red: 0.969, green: 0.969, blue: 0.961, alpha: 1.0) // #F7F7F5
+    })
+
+    static let cardSurface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.086, green: 0.098, blue: 0.125, alpha: 1.0) // #161920
+            : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)       // #FFFFFF
+    })
+
+    static let subtleSurface = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.122, green: 0.137, blue: 0.173, alpha: 1.0) // #1F232C
+            : UIColor(red: 0.945, green: 0.945, blue: 0.937, alpha: 1.0) // #F1F1EF
+    })
+
+    static let hairline = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor.white.withAlphaComponent(0.11)
+            : UIColor(red: 0.078, green: 0.090, blue: 0.106, alpha: 0.09)
+    })
+
+    static let inkCapsule = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.961, green: 0.965, blue: 0.973, alpha: 1.0) // #F5F6F8
+            : UIColor(red: 0.078, green: 0.090, blue: 0.106, alpha: 1.0) // #14171B
+    })
+
+    static let inkCapsuleText = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.078, green: 0.090, blue: 0.106, alpha: 1.0)
+            : UIColor.white
+    })
+
+    static let persimmon = Color(red: 0.933, green: 0.392, blue: 0.180) // #EE642E
+
+    static let klein = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.357, green: 0.545, blue: 1.0, alpha: 1.0)   // #5B8BFF
+            : UIColor(red: 0.141, green: 0.329, blue: 0.878, alpha: 1.0) // #2454E0
+    })
+}
+
 struct LiquidHeaderBackdrop: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Color(uiColor: .systemGroupedBackground)
+        ZStack {
+            SwissEditorialPalette.canvas
                 .ignoresSafeArea()
 
-            MeshGradient(
-                width: 3,
-                height: 3,
-                points: [
-                    [0.0, 0.0], [0.5, 0.0], [1.0, 0.0],
-                    [0.0, 0.5], [0.55, 0.45], [1.0, 0.5],
-                    [0.0, 1.0], [0.5, 1.0], [1.0, 1.0]
-                ],
-                colors: headerPalette
-            )
-            .frame(height: 320)
-            .mask(
-                LinearGradient(
-                    stops: [
-                        .init(color: .black, location: 0.0),
-                        .init(color: .black.opacity(0.85), location: 0.45),
-                        .init(color: .black.opacity(0.25), location: 0.78),
-                        .init(color: .clear, location: 1.0)
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .ignoresSafeArea(edges: .top)
-        }
-    }
+            Canvas { context, size in
+                let step: CGFloat = 20
+                let dotColor = colorScheme == .dark
+                    ? Color.white.opacity(0.065)
+                    : Color(red: 0.078, green: 0.090, blue: 0.106).opacity(0.085)
 
-    private var headerPalette: [Color] {
-        if colorScheme == .dark {
-            return [
-                Color(red: 0.04, green: 0.18, blue: 0.24),
-                Color(red: 0.06, green: 0.26, blue: 0.34),
-                Color(red: 0.05, green: 0.17, blue: 0.28),
-                Color(red: 0.05, green: 0.20, blue: 0.27),
-                Color(red: 0.08, green: 0.30, blue: 0.38),
-                Color(red: 0.06, green: 0.21, blue: 0.31),
-                Color(red: 0.04, green: 0.10, blue: 0.15),
-                Color(red: 0.05, green: 0.12, blue: 0.18),
-                Color(red: 0.04, green: 0.09, blue: 0.14)
-            ]
-        } else {
-            return [
-                Color(red: 0.24, green: 0.74, blue: 0.80),
-                Color(red: 0.38, green: 0.82, blue: 0.87),
-                Color(red: 0.45, green: 0.81, blue: 0.93),
-                Color(red: 0.42, green: 0.82, blue: 0.86),
-                Color(red: 0.56, green: 0.87, blue: 0.92),
-                Color(red: 0.58, green: 0.86, blue: 0.96),
-                Color(red: 0.82, green: 0.94, blue: 0.97),
-                Color(red: 0.86, green: 0.95, blue: 0.98),
-                Color(red: 0.89, green: 0.96, blue: 0.99)
-            ]
+                var y: CGFloat = 10
+                while y < size.height {
+                    var x: CGFloat = 10
+                    while x < size.width {
+                        let rect = CGRect(x: x - 0.7, y: y - 0.7, width: 1.4, height: 1.4)
+                        context.fill(Path(ellipseIn: rect), with: .color(dotColor))
+                        x += step
+                    }
+                    y += step
+                }
+            }
+            .ignoresSafeArea()
         }
     }
 }

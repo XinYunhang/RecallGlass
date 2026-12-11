@@ -290,7 +290,9 @@ struct FolderSpillOverlayView: View {
     @Query(sort: \CollectedItem.createdAt, order: .reverse) private var allItems: [CollectedItem]
 
     @State private var hasSpilled = false
-    @State private var pocketDissolved = false
+    @State private var isClosing = false
+    @State private var pocketVisible = true
+    @State private var pocketOpenPose = false
     @State private var searchQuery = ""
     @State private var isSearchVisible = false
     @State private var showAddSheet = false
@@ -323,45 +325,48 @@ struct FolderSpillOverlayView: View {
         GeometryReader { geo in
             let containerFrame = geo.frame(in: .global)
             let screenSize = geo.size
-            let mouthX = originRect.width > 10 ? (originRect.midX - containerFrame.minX) : screenSize.width * 0.5
-            let mouthY = originRect.height > 10 ? (originRect.minY - containerFrame.minY + 38) : 220
+            let pocketMouthGlobal = originRect.width > 10
+                ? CGPoint(x: originRect.midX, y: originRect.minY + 42)
+                : CGPoint(x: containerFrame.midX, y: containerFrame.minY + 210)
 
             ZStack {
-                // Smooth backdrop cross-fade with subtle Bauhaus color wash at top
+                // Scheme A dot-grid backdrop with whisper-soft Bauhaus accent at top
                 ZStack(alignment: .top) {
                     LiquidHeaderBackdrop()
 
                     LinearGradient(
-                        colors: [theme.topColor.opacity(0.18), theme.topColor.opacity(0.04), .clear],
+                        colors: [theme.topColor.opacity(0.10), theme.topColor.opacity(0.02), .clear],
                         startPoint: .top,
                         endPoint: .bottom
                     )
-                    .frame(height: 240)
+                    .frame(height: 200)
                     .ignoresSafeArea(edges: .top)
                 }
                 .opacity(hasSpilled ? 1 : 0)
-                .animation(.easeOut(duration: 0.24), value: hasSpilled)
+                .animation(
+                    isClosing ? .easeOut(duration: 0.22).delay(0.10) : .easeOut(duration: 0.22),
+                    value: hasSpilled
+                )
 
-                // Hero Bauhaus pocket ghost bursting open and dissolving
-                if let folder, !pocketDissolved, originRect.width > 20 {
+                // Hero Bauhaus pocket sitting at exact originRect during open & close
+                if let folder, pocketVisible, originRect.width > 20 {
                     BauhausFolderCard(
                         index: folderIndex,
                         folder: folder,
                         items: allItems.filter { $0.folderID == folder.id },
                         style: .shelf,
                         isDropTargeted: false,
-                        isPressed: true
+                        isPressed: pocketOpenPose
                     )
                     .frame(width: originRect.width, height: originRect.height)
-                    .scaleEffect(hasSpilled ? 0.88 : 1.0)
-                    .offset(y: hasSpilled ? 26 : 0)
-                    .opacity(hasSpilled ? 0 : 1)
+                    .scaleEffect(pocketOpenPose ? 1.02 : 1.0)
                     .position(
                         x: originRect.midX - containerFrame.minX,
                         y: originRect.midY - containerFrame.minY
                     )
                     .allowsHitTesting(false)
-                    .animation(.easeOut(duration: 0.28), value: hasSpilled)
+                    .zIndex(isClosing ? 20 : 10)
+                    .transition(.opacity)
                 }
 
                 VStack(spacing: 0) {
@@ -370,8 +375,8 @@ struct FolderSpillOverlayView: View {
                         .padding(.top, 6)
                         .padding(.bottom, 10)
                         .opacity(hasSpilled ? 1 : 0)
-                        .offset(y: hasSpilled ? 0 : -14)
-                        .animation(.spring(response: 0.36, dampingFraction: 0.82), value: hasSpilled)
+                        .offset(y: hasSpilled ? 0 : -12)
+                        .animation(.spring(response: 0.34, dampingFraction: 0.84), value: hasSpilled)
 
                     if isSearchVisible {
                         HStack(spacing: 8) {
@@ -403,7 +408,7 @@ struct FolderSpillOverlayView: View {
                                 .padding(.horizontal, 24)
                                 .opacity(hasSpilled ? 1 : 0)
                                 .scaleEffect(hasSpilled ? 1 : 0.88)
-                                .animation(.spring(response: 0.42, dampingFraction: 0.8), value: hasSpilled)
+                                .animation(.spring(response: 0.38, dampingFraction: 0.82), value: hasSpilled)
                         } else {
                             let indexedItems = folderItems.enumerated().map {
                                 IndexedFolderItem(id: $0.element.id, index: $0.offset, item: $0.element)
@@ -413,33 +418,21 @@ struct FolderSpillOverlayView: View {
                                 let imageH = cardWidth / pair.item.coverAspectRatio
                                 return imageH + 78
                             }) { pair in
-                                let idx = pair.index
-                                let item = pair.item
-                                let isLeftCol = idx.isMultiple(of: 2)
-                                let targetX = isLeftCol ? screenSize.width * 0.26 : screenSize.width * 0.74
-                                let targetY: CGFloat = 128 + CGFloat(idx / 2) * 195
-                                let spawnDX = mouthX - targetX
-                                let spawnDY = min(max(mouthY - targetY, -280), 420)
-
-                                NavigationLink(value: item.id) {
-                                    CollectionCardView(item: item)
+                                SpillGridCard(
+                                    index: pair.index,
+                                    pocketMouthGlobal: pocketMouthGlobal,
+                                    viewportHeight: screenSize.height,
+                                    hasSpilled: hasSpilled,
+                                    isClosing: isClosing
+                                ) {
+                                    NavigationLink(value: pair.item.id) {
+                                        CollectionCardView(item: pair.item)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu {
+                                        cardContextMenu(for: pair.item)
+                                    }
                                 }
-                                .buttonStyle(.plain)
-                                .contextMenu {
-                                    cardContextMenu(for: item)
-                                }
-                                .offset(
-                                    x: hasSpilled ? 0 : spawnDX,
-                                    y: hasSpilled ? 0 : spawnDY
-                                )
-                                .scaleEffect(hasSpilled ? 1.0 : 0.28)
-                                .rotationEffect(.degrees(hasSpilled ? 0 : (isLeftCol ? -9 : 9)))
-                                .opacity(hasSpilled ? 1.0 : 0.0)
-                                .animation(
-                                    .spring(response: 0.52, dampingFraction: 0.78)
-                                        .delay(hasSpilled ? Double(min(idx, 12)) * 0.034 : Double(min(idx, 8)) * 0.012),
-                                    value: hasSpilled
-                                )
                             }
                             .padding(.horizontal, 12)
                             .padding(.top, 4)
@@ -448,6 +441,7 @@ struct FolderSpillOverlayView: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                 }
+                .zIndex(5)
             }
             .overlay(alignment: .bottomTrailing) {
                 ZStack {
@@ -472,7 +466,7 @@ struct FolderSpillOverlayView: View {
                 .padding(.bottom, 14)
                 .opacity(hasSpilled ? 1 : 0)
                 .scaleEffect(hasSpilled ? 1 : 0.7)
-                .animation(.spring(response: 0.36, dampingFraction: 0.8), value: hasSpilled)
+                .animation(.spring(response: 0.34, dampingFraction: 0.82), value: hasSpilled)
             }
             .offset(x: dragDismissX)
             .simultaneousGesture(
@@ -494,14 +488,18 @@ struct FolderSpillOverlayView: View {
             )
         }
         .onAppear {
-            pocketDissolved = false
-            withAnimation(.spring(response: 0.52, dampingFraction: 0.78)) {
-                hasSpilled = true
-            }
+            isClosing = false
+            pocketVisible = true
+            pocketOpenPose = true
             Task {
-                try? await Task.sleep(nanoseconds: 340_000_000)
-                if hasSpilled {
-                    pocketDissolved = true
+                // Allow 1 layout pass so SpillGridCard captures true slotGlobalRect before spilling out
+                try? await Task.sleep(nanoseconds: 35_000_000)
+                hasSpilled = true
+                try? await Task.sleep(nanoseconds: 260_000_000)
+                if !isClosing {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        pocketVisible = false
+                    }
                 }
             }
         }
@@ -651,15 +649,66 @@ struct FolderSpillOverlayView: View {
     }
 
     private func triggerClose() {
+        guard !isClosing else { return }
+        isClosing = true
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        pocketDissolved = false
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
-            hasSpilled = false
+        withAnimation(.easeIn(duration: 0.10)) {
+            pocketVisible = true
+            pocketOpenPose = true
+        }
+        hasSpilled = false
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
             dragDismissX = 0
         }
         Task {
-            try? await Task.sleep(nanoseconds: 280_000_000)
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+                pocketOpenPose = false
+            }
+            try? await Task.sleep(nanoseconds: 140_000_000)
             onClose()
+        }
+    }
+
+    private struct SpillGridCard<Content: View>: View {
+        let index: Int
+        let pocketMouthGlobal: CGPoint
+        let viewportHeight: CGFloat
+        let hasSpilled: Bool
+        let isClosing: Bool
+        @ViewBuilder let content: () -> Content
+
+        @State private var slotGlobalRect: CGRect = .zero
+
+        var body: some View {
+            let hasMeasured = slotGlobalRect.width > 10
+            let inRange = hasMeasured && slotGlobalRect.maxY > -120 && slotGlobalRect.minY < viewportHeight + 160
+            let dx = inRange ? (pocketMouthGlobal.x - slotGlobalRect.midX) : 0
+            let dy = inRange ? (pocketMouthGlobal.y - slotGlobalRect.midY) : 0
+            let fanAngle: Double = (hasSpilled || !inRange) ? 0 : (index.isMultiple(of: 2) ? -4.5 : 4.5)
+            let openDelay = Double(min(index, 10)) * 0.026
+            let closeDelay = Double(min(index, 8)) * 0.012
+
+            content()
+                .offset(x: hasSpilled ? 0 : dx, y: hasSpilled ? 0 : dy)
+                .scaleEffect(hasSpilled ? 1.0 : (inRange ? 0.22 : 0.86))
+                .rotationEffect(.degrees(fanAngle))
+                .opacity(hasSpilled ? 1.0 : 0.0)
+                .animation(
+                    isClosing
+                        ? .spring(response: 0.34, dampingFraction: 0.88).delay(closeDelay)
+                        : .spring(response: 0.46, dampingFraction: 0.84).delay(openDelay),
+                    value: hasSpilled
+                )
+                .background {
+                    Color.clear
+                        .allowsHitTesting(false)
+                        .onGeometryChange(for: CGRect.self) { proxy in
+                            proxy.frame(in: .global)
+                        } action: { rect in
+                            slotGlobalRect = rect
+                        }
+                }
         }
     }
 

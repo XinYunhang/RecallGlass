@@ -208,14 +208,19 @@ struct ItemDetailView: View {
             Spacer()
         }
         .padding(14)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
+        )
     }
 
     private var reformattedBodySection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if item.platform == .web && !item.title.isEmpty {
+            if !item.title.isEmpty {
                 Text(item.title)
                     .font(.system(size: 20, weight: .bold))
+                    .tracking(-0.3)
                     .textSelection(.enabled)
             }
 
@@ -229,7 +234,11 @@ struct ItemDetailView: View {
             }
         }
         .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
+        )
     }
 
     private var hashtagFlowSection: some View {
@@ -242,10 +251,10 @@ struct ItemDetailView: View {
                     } label: {
                         Text("#\(tag)")
                             .font(.system(size: 13.5, weight: .medium))
-                            .foregroundStyle(Color.accentColor)
+                            .foregroundStyle(SwissEditorialPalette.klein)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(Color.accentColor.opacity(0.11), in: Capsule())
+                            .background(SwissEditorialPalette.klein.opacity(0.10), in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
@@ -274,10 +283,10 @@ struct ItemDetailView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(.primary.opacity(0.08), lineWidth: 0.75)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
         )
     }
 
@@ -465,7 +474,11 @@ struct ItemDetailView: View {
             }
         }
         .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
+        )
     }
 
     private var highlightComposerSheet: some View {

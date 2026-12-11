@@ -23,29 +23,31 @@ struct CollectionCardView: View {
                 }
             }
 
-            VStack(alignment: .leading, spacing: 7) {
+            VStack(alignment: .leading, spacing: 6) {
                 if !hasCover {
                     HStack {
                         PlatformBadge(platform: item.platform)
                         Spacer()
                         if item.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.orange)
+                            Circle()
+                                .fill(SwissEditorialPalette.persimmon)
+                                .frame(width: 6, height: 6)
                         }
                     }
                 }
 
-                Text(item.displayExcerpt)
-                    .font(.system(size: 13.5, weight: .medium))
+                Text(primaryTitle)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .tracking(-0.15)
+                    .lineSpacing(2)
                     .foregroundStyle(.primary)
                     .lineLimit(hasCover ? 2 : 5)
                     .multilineTextAlignment(.leading)
 
                 if !item.hashtags.isEmpty {
-                    Text(item.hashtags.prefix(3).map { "#\($0)" }.joined(separator: " "))
-                        .font(.system(size: 11, weight: .regular))
-                        .foregroundStyle(Color.accentColor)
+                    Text(item.hashtags.prefix(2).map { "#\($0)" }.joined(separator: " "))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(SwissEditorialPalette.klein)
                         .lineLimit(1)
                 }
 
@@ -55,20 +57,20 @@ struct CollectionCardView: View {
                         remoteURL: item.authorAvatarRemoteURL,
                         contentMode: .fill
                     )
-                    .frame(width: 18, height: 18)
+                    .frame(width: 16, height: 16)
                     .clipShape(Circle())
 
                     Text(item.authorName)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
 
                     Spacer(minLength: 2)
 
                     if item.isPinned && hasCover {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.orange)
+                        Circle()
+                            .fill(SwissEditorialPalette.persimmon)
+                            .frame(width: 5.5, height: 5.5)
                     } else if hasCover {
                         Text(item.platform.displayName)
                             .font(.system(size: 10, weight: .medium))
@@ -79,13 +81,18 @@ struct CollectionCardView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 9)
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(SwissEditorialPalette.cardSurface)
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
         )
-        .shadow(color: .black.opacity(0.05), radius: 8, x: 0, y: 3)
+        .shadow(color: .black.opacity(0.045), radius: 6, x: 0, y: 2)
+    }
+
+    private var primaryTitle: String {
+        let t = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? item.displayExcerpt : t
     }
 
     private var hasCover: Bool {

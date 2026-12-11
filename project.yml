@@ -58,8 +58,8 @@ targets:
       base:
         PRODUCT_NAME: RecallGlass
         PRODUCT_BUNDLE_IDENTIFIER: com.xinyunhang.recallglass
-        MARKETING_VERSION: "1.8.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "10"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
 
@@ -92,8 +92,8 @@ targets:
       base:
         PRODUCT_NAME: RecallShareExtension
         PRODUCT_BUNDLE_IDENTIFIER: com.xinyunhang.recallglass.share
-        MARKETING_VERSION: "1.8.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "2.0.0"
+        CURRENT_PROJECT_VERSION: "10"
         TARGETED_DEVICE_FAMILY: "1,2"
         APPLICATION_EXTENSION_API_ONLY: YES
 

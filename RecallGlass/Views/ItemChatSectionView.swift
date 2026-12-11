@@ -49,7 +49,11 @@ struct ItemChatSectionView: View {
             inputBar
         }
         .padding(14)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .background(SwissEditorialPalette.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(SwissEditorialPalette.hairline, lineWidth: 0.6)
+        )
         .onDisappear {
             streamTask?.cancel()
         }
@@ -91,7 +95,7 @@ struct ItemChatSectionView: View {
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "key.fill")
-                    .foregroundStyle(.cyan)
+                    .foregroundStyle(SwissEditorialPalette.persimmon)
                 Text("尚未配置 API Key，点击前往设置接入 AI 模型")
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.primary)
@@ -102,7 +106,7 @@ struct ItemChatSectionView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background(Color.cyan.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .background(SwissEditorialPalette.persimmon.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -175,7 +179,7 @@ struct ItemChatSectionView: View {
                 if isUser {
                     Text(msg.content)
                         .font(.system(size: 14.5))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(SwissEditorialPalette.inkCapsuleText)
                         .textSelection(.enabled)
                 } else {
                     markdownText(msg.content)
@@ -186,14 +190,14 @@ struct ItemChatSectionView: View {
 
                 Text(msg.createdAt.formatted(date: .omitted, time: .shortened))
                     .font(.system(size: 10))
-                    .foregroundStyle(isUser ? .white.opacity(0.78) : .secondary)
+                    .foregroundStyle(isUser ? SwissEditorialPalette.inkCapsuleText.opacity(0.70) : .secondary)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
             .background(
                 isUser
-                    ? AnyShapeStyle(Color(red: 0.16, green: 0.67, blue: 0.93))
-                    : AnyShapeStyle(Color(uiColor: .tertiarySystemGroupedBackground)),
+                    ? AnyShapeStyle(SwissEditorialPalette.inkCapsule)
+                    : AnyShapeStyle(SwissEditorialPalette.subtleSurface),
                 in: shape
             )
 
@@ -229,7 +233,7 @@ struct ItemChatSectionView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 9)
-            .background(Color(uiColor: .tertiarySystemGroupedBackground), in: shape)
+            .background(SwissEditorialPalette.subtleSurface, in: shape)
 
             Spacer(minLength: 44)
         }
@@ -242,7 +246,7 @@ struct ItemChatSectionView: View {
                 .lineLimit(1...4)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
-                .background(Color(uiColor: .tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(SwissEditorialPalette.subtleSurface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 .disabled(isGenerating)
 
             if isGenerating {
