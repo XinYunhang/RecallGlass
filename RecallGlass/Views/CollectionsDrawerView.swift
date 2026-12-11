@@ -12,6 +12,7 @@ enum FeedFilter: Equatable, Hashable {
 struct CollectionsDrawerView: View {
     @Binding var activeFilter: FeedFilter
     let allItems: [CollectedItem]
+    var onOpenFolder: ((UUID) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -48,8 +49,13 @@ struct CollectionsDrawerView: View {
                     ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
                         let theme = BauhausPocketTheme.resolve(colorHex: folder.colorHex, fallbackIndex: index)
                         Button {
-                            activeFilter = .folder(folder.id)
-                            dismiss()
+                            if let onOpenFolder {
+                                dismiss()
+                                onOpenFolder(folder.id)
+                            } else {
+                                activeFilter = .folder(folder.id)
+                                dismiss()
+                            }
                         } label: {
                             HStack(spacing: 10) {
                                 Circle()

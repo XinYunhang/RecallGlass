@@ -23,8 +23,9 @@ struct HomeFeedView: View {
     @State private var navigationPath = NavigationPath()
     @State private var bannerMessage: String?
 
-    @Namespace private var folderZoomNamespace
     @AppStorage("recall.home.foldersCollapsed") private var isFoldersCollapsed = false
+    @State private var folderFrames: [UUID: CGRect] = [:]
+    @State private var openedFolder: OpenedFolderSession?
     @State private var pressedFolderID: UUID?
     @State private var dropTargetFolderID: UUID?
     @State private var showNewFolderSheet = false
@@ -85,13 +86,20 @@ struct HomeFeedView: View {
                         }
 
                         if filteredItems.isEmpty {
-                            emptyStateView
-                                .padding(.top, activeFilter == .all && !isSearchExpanded ? 24 : 70)
-                                .padding(.horizontal, 28)
+                            if !allItems.isEmpty && activeFilter == .all && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                allFiledSummaryCard
+                                    .padding(.top, 18)
+                                    .padding(.horizontal, 20)
+                                    .padding(.bottom, 116)
+                            } else {
+                                emptyStateView
+                                    .padding(.top, activeFilter == .all && !isSearchExpanded ? 24 : 70)
+                                    .padding(.horizontal, 28)
+                            }
                         } else {
                             if activeFilter == .all && !isSearchExpanded {
                                 HStack {
-                                    Text("全部收藏")
+                                    Text("未归类收藏")
                                         .font(.system(size: 13.5, weight: .semibold))
                                         .foregroundStyle(.secondary)
                                     Spacer()
@@ -175,32 +183,49 @@ struct HomeFeedView: View {
                     }
                     .scrollDismissesKeyboard(.interactively)
                 }
+
+                if let session = openedFolder {
+                    FolderSpillOverlayView(
+                        folderID: session.folderID,
+                        originRect: session.originRect,
+                        onClose: { openedFolder = nil },
+                        onSelectTag: { selectedTag in
+                            openedFolder = nil
+                            withAnimation(.spring(response: 0.3)) {
+                                activeFilter = .tag(selectedTag)
+                            }
+                        }
+                    )
+                    .zIndex(200)
+                }
             }
             .overlay(alignment: .bottomTrailing) {
-                // Dedicated non-passthrough touch shield so tapping '+' never hits cards underneath
-                ZStack {
-                    Color.black.opacity(0.001)
-                        .frame(width: 72, height: 72)
-                        .contentShape(Circle())
-                        .onTapGesture {
-                            openAddSheet()
-                        }
-
-                    Button {
-                        openAddSheet()
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 23, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 56, height: 56)
+                if openedFolder == nil {
+                    // Dedicated non-passthrough touch shield so tapping '+' never hits cards underneath
+                    ZStack {
+                        Color.black.opacity(0.001)
+                            .frame(width: 72, height: 72)
                             .contentShape(Circle())
-                            .glassEffect(.regular.interactive(), in: Circle())
+                            .onTapGesture {
+                                openAddSheet()
+                            }
+
+                        Button {
+                            openAddSheet()
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 23, weight: .medium))
+                                .foregroundStyle(.primary)
+                                .frame(width: 56, height: 56)
+                                .contentShape(Circle())
+                                .glassEffect(.regular.interactive(), in: Circle())
+                        }
+                        .buttonStyle(.plain)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 14)
+                    .zIndex(100)
                 }
-                .padding(.trailing, 14)
-                .padding(.bottom, 14)
-                .zIndex(100)
             }
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UUID.self) { itemID in
@@ -215,24 +240,19 @@ struct HomeFeedView: View {
             .navigationDestination(for: HomeRoute.self) { route in
                 switch route {
                 case .folderGallery:
-                    FolderGalleryView(zoomNamespace: folderZoomNamespace) { selectedTag in
+                    FolderGalleryView { selectedTag in
                         navigationPath = NavigationPath()
                         withAnimation(.spring(response: 0.3)) {
                             activeFilter = .tag(selectedTag)
                         }
                     }
-                case .folderDetail(let folderID, let sourceID):
-                    FolderDetailView(folderID: folderID) { selectedTag in
-                        navigationPath = NavigationPath()
-                        withAnimation(.spring(response: 0.3)) {
-                            activeFilter = .tag(selectedTag)
-                        }
-                    }
-                    .navigationTransition(.zoom(sourceID: sourceID, in: folderZoomNamespace))
                 }
             }
             .sheet(isPresented: $showDrawer) {
-                CollectionsDrawerView(activeFilter: $activeFilter, allItems: allItems)
+                CollectionsDrawerView(activeFilter: $activeFilter, allItems: allItems) { folderID in
+                    let rect = folderFrames[folderID] ?? CGRect(x: 24, y: 180, width: 244, height: 168)
+                    openedFolder = OpenedFolderSession(folderID: folderID, originRect: rect)
+                }
             }
             .sheet(isPresented: $showNewFolderSheet) {
                 FolderEditorSheet(
@@ -628,12 +648,41 @@ struct HomeFeedView: View {
         .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
     }
 
+    private var validFolderIDs: Set<UUID> {
+        Set(folders.map(\.id))
+    }
+
+    private var allFiledSummaryCard: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "checkmark.seal.fill")
+                .font(.title3)
+                .foregroundStyle(.cyan)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("全部 \(allItems.count) 条收藏已归入上方文件夹")
+                    .font(.system(size: 14, weight: .semibold))
+                Text("点击任意包豪斯档案袋即可展开查看，或搜索定位全部内容")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
     private var filteredItems: [CollectedItem] {
+        let hasSearch = !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let folderIDs = validFolderIDs
         let filtered = allItems.filter { item in
             let matchesFilter: Bool
             switch activeFilter {
             case .all:
-                matchesFilter = true
+                if hasSearch {
+                    matchesFilter = true
+                } else {
+                    matchesFilter = item.folderID.map { !folderIDs.contains($0) } ?? true
+                }
             case .favorites:
                 matchesFilter = item.isPinned
             case .platform(let p):
@@ -768,9 +817,11 @@ struct HomeFeedView: View {
                         LazyHStack(alignment: .bottom, spacing: 14) {
                             ForEach(Array(folders.enumerated()), id: \.element.id) { index, folder in
                                 let folderItems = allItems.filter { $0.folderID == folder.id }
-                                let sourceID = "home-\(folder.id.uuidString)"
 
-                                NavigationLink(value: HomeRoute.folderDetail(folderID: folder.id, sourceID: sourceID)) {
+                                Button {
+                                    let rect = folderFrames[folder.id] ?? CGRect(x: 24, y: 180, width: 244, height: 168)
+                                    openedFolder = OpenedFolderSession(folderID: folder.id, originRect: rect)
+                                } label: {
                                     BauhausFolderCard(
                                         index: index,
                                         folder: folder,
@@ -786,7 +837,11 @@ struct HomeFeedView: View {
                                         pressedFolderID = pressed ? folder.id : (pressedFolderID == folder.id ? nil : pressedFolderID)
                                     }
                                 })
-                                .matchedTransitionSource(id: sourceID, in: folderZoomNamespace)
+                                .onGeometryChange(for: CGRect.self) { proxy in
+                                    proxy.frame(in: .global)
+                                } action: { newFrame in
+                                    folderFrames[folder.id] = newFrame
+                                }
                                 .dropDestination(for: String.self) { droppedIDs, _ in
                                     moveDroppedItems(droppedIDs, into: folder)
                                 } isTargeted: { targeted in
