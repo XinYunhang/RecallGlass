@@ -59,8 +59,8 @@ struct HomeFeedView: View {
                     Tab("文件夹", systemImage: "folder", value: AppTab.folders) {
                         ZStack {
                             LiquidHeaderBackdrop()
-                            FoldersTabView { entry, themeIndex, rect in
-                                openedFolder = OpenedFolderSession(entry: entry, themeIndex: themeIndex, originRect: rect)
+                            FoldersTabView { session in
+                                openedFolder = session
                             }
                         }
                     }

@@ -6,22 +6,17 @@ struct CollectionCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if hasCover {
-                ZStack(alignment: .topTrailing) {
-                    Color.clear
-                        .aspectRatio(item.coverAspectRatio, contentMode: .fit)
-                        .overlay {
-                            CachedLocalImage(
-                                localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
-                                remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
-                                contentMode: .fill,
-                                maxPixelSize: 480
-                            )
-                        }
-                        .clipped()
-
-                    mediaOverlayBadge
-                        .padding(8)
-                }
+                Color.clear
+                    .aspectRatio(item.coverAspectRatio, contentMode: .fit)
+                    .overlay {
+                        CachedLocalImage(
+                            localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
+                            remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
+                            contentMode: .fill,
+                            maxPixelSize: 480
+                        )
+                    }
+                    .clipped()
             }
 
             VStack(alignment: .leading, spacing: 6) {
@@ -102,41 +97,5 @@ struct CollectionCardView: View {
             || item.coverRemoteURL != nil
             || item.mediaItems.first?.localImagePath != nil
             || item.mediaItems.first?.remoteImageURL != nil
-    }
-
-    @ViewBuilder
-    private var mediaOverlayBadge: some View {
-        if item.hasVideo {
-            Image(systemName: "play.fill")
-                .font(.system(size: 10, weight: .bold))
-                .foregroundStyle(.white)
-                .frame(width: 24, height: 24)
-                .background(.black.opacity(0.46), in: Circle())
-                .overlay(Circle().stroke(Color.white.opacity(0.22), lineWidth: 0.5))
-        } else if item.hasLivePhoto {
-            HStack(spacing: 3) {
-                Image(systemName: "livephoto")
-                    .font(.system(size: 10, weight: .semibold))
-                Text("LIVE")
-                    .font(.system(size: 9.5, weight: .bold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 4)
-            .background(.black.opacity(0.46), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.5))
-        } else if item.mediaItems.count > 1 {
-            HStack(spacing: 3) {
-                Image(systemName: "square.stack.fill")
-                    .font(.system(size: 9))
-                Text("\(item.mediaItems.count)")
-                    .font(.system(size: 10, weight: .semibold))
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3.5)
-            .background(.black.opacity(0.46), in: Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.5))
-        }
     }
 }

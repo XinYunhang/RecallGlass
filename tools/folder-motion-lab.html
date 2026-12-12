@@ -1,0 +1,1283 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RecallGlass v2.3 · 真实卡片飞出动效实验室</title>
+<style>
+  :root {
+    --bg: #EEEEEC;
+    --panel: rgba(255, 255, 255, 0.88);
+    --border: rgba(0, 0, 0, 0.08);
+    --ink: #141413;
+    --muted: #6C6C68;
+    --accent: #E85A2A;
+    --phone-bg: #F7F7F5;
+    --shadow-lg: 0 32px 80px rgba(0, 0, 0, 0.14), 0 8px 24px rgba(0, 0, 0, 0.06);
+  }
+  * { box-sizing: border-box; -webkit-font-smoothing: antialiased; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 24% 18%, #F8F8F6 0%, #E7E7E3 100%);
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+    color: var(--ink);
+  }
+  .workspace {
+    display: grid;
+    grid-template-columns: 340px 1fr;
+    gap: 24px;
+    height: 100vh;
+    padding: 20px 28px;
+    align-items: center;
+  }
+
+  /* Left Controls Panel */
+  .controls-panel {
+    height: calc(100vh - 40px);
+    overflow-y: auto;
+    background: var(--panel);
+    backdrop-filter: blur(22px) saturate(1.4);
+    border: 1px solid var(--border);
+    border-radius: 22px;
+    padding: 18px 18px 22px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.06);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .controls-panel::-webkit-scrollbar { width: 4px; }
+  .controls-panel::-webkit-scrollbar-thumb { background: rgba(0,0,0,0.14); border-radius: 99px; }
+
+  .panel-title {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .panel-title h1 {
+    font-size: 16px; font-weight: 700; margin: 0; letter-spacing: -0.02em;
+  }
+  .badge {
+    font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+    background: rgba(232, 90, 42, 0.12); color: #D4471A;
+  }
+  .subtitle {
+    margin: 0; font-size: 12px; line-height: 1.55; color: var(--muted);
+  }
+
+  .section-label {
+    font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em;
+    color: #888882; margin: 2px 0 6px;
+  }
+
+  .preset-row {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+  }
+  .preset-btn {
+    border: 1px solid rgba(0, 0, 0, 0.09); background: #FFFFFF; color: var(--ink);
+    border-radius: 11px; padding: 8px 6px; font-size: 12px; font-weight: 600;
+    cursor: pointer; transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+  }
+  .preset-btn:active { transform: scale(0.97); }
+  .preset-btn.active {
+    background: #141413; color: #FFFFFF; border-color: #141413;
+  }
+
+  .slider-group {
+    background: rgba(247, 247, 245, 0.92);
+    border: 1px solid rgba(0, 0, 0, 0.06);
+    border-radius: 14px;
+    padding: 11px 12px;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .slider-item { display: flex; flex-direction: column; gap: 4px; }
+  .slider-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12px; font-weight: 600;
+  }
+  .slider-val {
+    font-variant-numeric: tabular-nums;
+    color: var(--accent); font-weight: 700; font-size: 12px;
+  }
+  input[type="range"] {
+    width: 100%; accent-color: #141413; cursor: pointer; margin: 0;
+  }
+  .scrub-hint {
+    font-size: 11px; line-height: 1.48; color: #6E6E68; margin: 0;
+  }
+
+  .action-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .action-btn {
+    border: 1px solid rgba(0,0,0,0.09); background: #FFFFFF; border-radius: 12px;
+    padding: 9px 10px; font-size: 12.5px; font-weight: 600; cursor: pointer;
+    color: var(--ink); transition: background 0.15s ease, transform 0.1s ease;
+  }
+  .action-btn:active { transform: scale(0.97); }
+  .action-btn.primary { background: #141413; color: #FFF; border-color: #141413; }
+  .action-btn.toggled { background: rgba(232, 90, 42, 0.12); color: #D4471A; border-color: rgba(232, 90, 42, 0.35); }
+
+  .formula-box {
+    background: #1B1B19; color: #E4E4DF; border-radius: 13px;
+    padding: 10px 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; line-height: 1.5;
+  }
+  .formula-box .hl { color: #FF895E; font-weight: 600; }
+
+  /* Right Stage */
+  .stage-wrap {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    height: 100%; position: relative;
+  }
+  .iphone-bezel {
+    width: 414px; height: 868px; border-radius: 56px;
+    background: linear-gradient(145deg, #2B2B29, #141413);
+    padding: 12px;
+    box-shadow: var(--shadow-lg), inset 0 0 0 2px rgba(255,255,255,0.14);
+    position: relative;
+  }
+  .iphone-screen {
+    width: 390px; height: 844px; border-radius: 44px;
+    background-color: var(--phone-bg);
+    background-image: radial-gradient(rgba(0, 0, 0, 0.085) 1px, transparent 1px);
+    background-size: 20px 20px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Dynamic Island & Status Bar */
+  .status-bar {
+    position: absolute; top: 0; left: 0; right: 0; height: 54px;
+    z-index: 120; pointer-events: none;
+    display: flex; align-items: flex-start; justify-content: space-between;
+    padding: 17px 28px 0;
+    font-size: 15px; font-weight: 600; letter-spacing: -0.02em; color: #141413;
+  }
+  .dynamic-island {
+    position: absolute; top: 12px; left: 50%; transform: translateX(-50%);
+    width: 122px; height: 35px; border-radius: 22px;
+    background: #0D0D0C; z-index: 125; pointer-events: none;
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+  }
+  .status-icons { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+  .battery {
+    width: 24px; height: 12px; border: 1.5px solid #141413; border-radius: 3.5px;
+    padding: 1.5px; position: relative; display: flex; align-items: center;
+  }
+  .battery::after {
+    content: ""; position: absolute; right: -3.5px; top: 3px;
+    width: 2px; height: 4px; background: #141413; border-radius: 0 1px 1px 0;
+  }
+  .battery-fill { width: 100%; height: 100%; background: #141413; border-radius: 1.5px; }
+
+  /* Progressive Blur Top Header */
+  .top-header {
+    position: absolute; top: 0; left: 0; right: 0; height: 106px;
+    z-index: 95;
+    padding: 58px 18px 8px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(to bottom,
+      rgba(247, 247, 245, 0.94) 0%,
+      rgba(247, 247, 245, 0.78) 64%,
+      rgba(247, 247, 245, 0) 100%);
+    backdrop-filter: blur(18px) saturate(1.3);
+    -webkit-backdrop-filter: blur(18px) saturate(1.3);
+    pointer-events: auto;
+  }
+  .glass-pill {
+    height: 36px; padding: 0 15px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.055), inset 0 1px 0 rgba(255,255,255,0.85);
+    backdrop-filter: blur(20px) saturate(1.5);
+    display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+    font-size: 16px; font-weight: 700; letter-spacing: -0.02em; color: #141413;
+  }
+  .glass-circle {
+    width: 36px; height: 36px; border-radius: 50%;
+    background: rgba(255, 255, 255, 0.74);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.055), inset 0 1px 0 rgba(255,255,255,0.85);
+    backdrop-filter: blur(20px) saturate(1.5);
+    display: inline-flex; align-items: center; justify-content: center;
+    cursor: pointer; color: #141413; padding: 0;
+  }
+  .glass-circle:active { transform: scale(0.92); }
+  .header-actions { display: flex; align-items: center; gap: 8px; }
+
+  /* Detail Header (crossfaded via renderTransition) */
+  .detail-header {
+    position: absolute; top: 0; left: 0; right: 0; height: 106px;
+    z-index: 100;
+    padding: 58px 18px 8px;
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(to bottom,
+      rgba(247, 247, 245, 0.95) 0%,
+      rgba(247, 247, 245, 0.80) 68%,
+      rgba(247, 247, 245, 0) 100%);
+    backdrop-filter: blur(20px) saturate(1.3);
+    -webkit-backdrop-filter: blur(20px) saturate(1.3);
+    opacity: 0;
+    pointer-events: none;
+  }
+  .detail-header.interactive { pointer-events: auto; }
+  .detail-pill-title {
+    display: flex; align-items: center; gap: 9px; padding: 0 14px 0 11px; height: 36px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.80);
+    border: 1px solid rgba(255,255,255,0.95);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.06);
+  }
+  .detail-dot {
+    width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+  }
+  .detail-name { font-size: 14px; font-weight: 700; letter-spacing: -0.01em; }
+  .detail-count { font-size: 11px; color: #74746F; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+  /* Detail Canvas Backdrop sits between inactive tiers (<45) and active tier (70) */
+  .detail-backdrop {
+    position: absolute; inset: 0;
+    background-color: var(--phone-bg);
+    background-image: radial-gradient(rgba(0, 0, 0, 0.085) 1px, transparent 1px);
+    background-size: 20px 20px;
+    z-index: 50; opacity: 0; pointer-events: none;
+  }
+
+  /* Filing Cabinet Root (z-index: auto so active tier cleanly lifts above #detail-backdrop) */
+  .cabinet-stage {
+    position: absolute; inset: 0;
+    z-index: auto;
+    pointer-events: none;
+  }
+
+  /* Each folder is its own isolated stacking context containing its real backplate, real cards, and real front lip */
+  .cabinet-tier {
+    position: absolute; inset: 0;
+    pointer-events: none;
+    isolation: isolate;
+  }
+
+  .tier-backplate {
+    position: absolute;
+    left: 16px; top: 0;
+    width: 358px; height: 154px;
+    z-index: 1;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+  .tier-backplate-svg {
+    width: 358px; height: 154px; overflow: visible; display: block;
+    filter: drop-shadow(0 -3px 8px rgba(0, 0, 0, 0.065)) drop-shadow(0 8px 16px rgba(0, 0, 0, 0.085));
+  }
+  .tier-tab-label {
+    position: absolute;
+    top: 6px;
+    height: 22px;
+    display: flex; align-items: baseline; justify-content: center;
+    color: #FFFFFF;
+    text-shadow: 0 1px 1px rgba(0,0,0,0.14);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .tier-tab-name {
+    font-size: 12.5px; font-weight: 750; letter-spacing: -0.01em; line-height: 1;
+  }
+  .tier-tab-count {
+    font-size: 10px; font-weight: 650; opacity: 0.80; margin-left: 8px;
+    font-variant-numeric: tabular-nums; line-height: 1;
+  }
+  .cabinet-tier.light-ink .tier-tab-label {
+    color: #161812; text-shadow: none;
+  }
+
+  /* Real Tapered Front Lip sits strictly at z-index: 14 (cards inside are <12, cards cleared are >=20) */
+  .tier-front-lip {
+    position: absolute;
+    left: 16px; top: 0;
+    width: 358px; height: 72px;
+    z-index: 14;
+    pointer-events: none;
+    will-change: transform, opacity;
+  }
+  .tier-front-lip-svg {
+    width: 358px; height: 72px; overflow: visible; display: block;
+    filter: drop-shadow(0 -2px 5px rgba(0, 0, 0, 0.14)) drop-shadow(0 8px 14px rgba(0, 0, 0, 0.10));
+  }
+
+  /* Mobile tap hit-target over resting folder */
+  .tier-hit-area {
+    position: absolute;
+    left: 16px; top: 0;
+    width: 358px; height: 154px;
+    z-index: 15;
+    pointer-events: auto;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* SINGLE Real CollectionCard DOM Node (never recreated, never swapped, uniform scale(s)) */
+  .file-card {
+    position: absolute;
+    top: 0; left: 0;
+    width: 174px;
+    transform-origin: top left;
+    background: #FFFFFF;
+    border-radius: 15px;
+    border: 1px solid rgba(0, 0, 0, 0.08);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.085), 0 1px 3px rgba(0, 0, 0, 0.04);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    cursor: pointer;
+    pointer-events: none;
+    will-change: transform;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .file-card:active { filter: brightness(0.97); }
+  .fc-thumb {
+    width: 100%;
+    position: relative;
+    overflow: hidden;
+    flex-shrink: 0;
+    border-bottom: 1px solid rgba(0, 0, 0, 0.05);
+    background: #F1F1EE;
+  }
+  .fc-thumb svg {
+    width: 100%; height: 100%; display: block;
+  }
+  .fc-body {
+    padding: 8px 10px 9px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    flex: 1;
+    background: #FFFFFF;
+  }
+  .fc-title {
+    font-size: 12px; font-weight: 700; line-height: 1.32; color: #141413;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .fc-foot {
+    margin-top: 6px;
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 10.5px; color: #7C7C76; font-weight: 500;
+  }
+  .fc-author { display: flex; align-items: center; gap: 4px; }
+  .fc-dot { width: 13px; height: 13px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+
+  /* Native Low-profile iOS 26 Liquid Glass Tab Bar */
+  .ios26-tabbar {
+    position: absolute; left: 16px; right: 16px; bottom: 26px; height: 54px;
+    z-index: 90;
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    pointer-events: auto;
+    will-change: transform, opacity;
+  }
+  .tab-pill {
+    flex: 1; height: 54px; border-radius: 999px; padding: 4px;
+    background: rgba(255, 255, 255, 0.68);
+    border: 1px solid rgba(255, 255, 255, 0.90);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.09), inset 0 1px 0 rgba(255,255,255,0.9);
+    backdrop-filter: blur(26px) saturate(1.7);
+    -webkit-backdrop-filter: blur(26px) saturate(1.7);
+    display: grid; grid-template-columns: repeat(3, 1fr); align-items: center; gap: 3px;
+  }
+  .tab-item {
+    height: 44px; border-radius: 999px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+    font-size: 10px; font-weight: 600; color: #545450;
+  }
+  .tab-item.active {
+    background: rgba(20, 20, 19, 0.085);
+    color: #141413;
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.65);
+  }
+  .fab-orb {
+    width: 54px; height: 54px; border-radius: 50%; flex-shrink: 0;
+    background: rgba(255, 255, 255, 0.72);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.09), inset 0 1px 0 rgba(255,255,255,0.92);
+    backdrop-filter: blur(26px) saturate(1.7);
+    display: flex; align-items: center; justify-content: center; color: #141413;
+    font-size: 23px; font-weight: 400;
+  }
+
+  .home-indicator {
+    position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%);
+    width: 134px; height: 5px; border-radius: 99px;
+    background: rgba(20, 20, 19, 0.25); z-index: 130; pointer-events: none;
+  }
+
+  /* Card Detail Lightbox (viewer.rs OPEN = Fade(0, 1000, 60)) */
+  .viewer-overlay {
+    position: absolute; inset: 0; z-index: 115;
+    background: rgba(16, 16, 15, 0);
+    pointer-events: none;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .viewer-overlay.active { pointer-events: auto; }
+  .viewer-sheet {
+    width: 342px; max-height: 620px; border-radius: 26px; overflow: hidden;
+    background: #FFFFFF; box-shadow: 0 28px 70px rgba(0,0,0,0.28);
+    display: flex; flex-direction: column; opacity: 0;
+    transform-origin: center center;
+  }
+  .viewer-hero { width: 100%; height: 244px; position: relative; overflow: hidden; }
+  .viewer-hero svg { width: 100%; height: 100%; display: block; }
+  .viewer-close {
+    position: absolute; top: 14px; right: 14px; width: 32px; height: 32px; border-radius: 50%;
+    border: none; background: rgba(0,0,0,0.52); backdrop-filter: blur(10px);
+    color: #FFF; font-size: 16px; cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .viewer-content { padding: 18px 20px 22px; }
+  .viewer-content h2 { margin: 0 0 8px; font-size: 18px; line-height: 1.3; letter-spacing: -0.02em; }
+  .viewer-content p { margin: 0 0 14px; font-size: 13px; line-height: 1.6; color: #545450; }
+  .viewer-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .viewer-chip {
+    font-size: 11px; font-weight: 600; padding: 4px 10px; border-radius: 999px;
+    background: #F2F2EF; color: #363632;
+  }
+</style>
+</head>
+<body>
+  <div class="workspace">
+    <!-- Controls Panel -->
+    <aside class="controls-panel">
+      <div class="panel-title">
+        <h1>真实文件飞出 · 动效实验室</h1>
+        <span class="badge">单 DOM 可逆</span>
+      </div>
+      <p class="subtitle">
+        1. 彻底告别占位方块与换皮：袋内露出的就是<b>真实卡片本身</b>；<br />
+        2. 卡片沿<b>二次贝塞尔轨迹向上拔出袋口</b>，过前唇上沿 22px 后无缝翻层至前，顺滑飞向两栏铺满全屏；<br />
+        3. 返回时严格逆行插回同一文件夹袋口后方。
+      </p>
+
+      <div>
+        <div class="section-label">弹簧手感预设 (Fade k / c)</div>
+        <div class="preset-row">
+          <button class="preset-btn active" data-preset="crisp">清脆利落</button>
+          <button class="preset-btn" data-preset="silk">丝滑回弹</button>
+          <button class="preset-btn" data-preset="snappy">零过冲</button>
+        </div>
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-item">
+          <div class="slider-head"><span>手工逐帧 Scrub 进度 t</span><span class="slider-val" id="val-scrub">0%</span></div>
+          <input type="range" id="ctrl-scrub" min="0" max="1000" value="0" />
+          <p class="scrub-hint">往右慢慢拖动观察：0%→46% 每张真实卡片从斜角袋口向上拔出越过前唇上沿；54%→96% 空袋底出，卡片落位铺满屏幕；往左拖则先升空袋再按原弧线插回！</p>
+        </div>
+      </div>
+
+      <div class="slider-group">
+        <div class="slider-item">
+          <div class="slider-head"><span>刚度 Stiffness (k)</span><span class="slider-val" id="val-k">250</span></div>
+          <input type="range" id="ctrl-k" min="120" max="460" value="250" />
+        </div>
+        <div class="slider-item">
+          <div class="slider-head"><span>阻尼 Damping (c)</span><span class="slider-val" id="val-c">27</span></div>
+          <input type="range" id="ctrl-c" min="14" max="44" value="27" />
+        </div>
+        <div class="slider-item">
+          <div class="slider-head"><span>卡片错峰 Stagger (ms)</span><span class="slider-val" id="val-stagger">24 ms</span></div>
+          <input type="range" id="ctrl-stagger" min="0" max="55" value="24" />
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button class="action-btn primary" id="btn-toggle-active">展开 / 收回</button>
+        <button class="action-btn" id="btn-slowmo">0.25× 慢动作：关</button>
+      </div>
+
+      <div class="formula-box">
+        <div><span class="hl">Single DOM:</span> 袋内 ≡ 瀑布流同节点 (w=174, s∈[0.72,1])</div>
+        <div><span class="hl">Bézier Lift:</span> B(0.36).y = LipTop - h*s - 22px</div>
+        <div><span class="hl">Z-Handoff:</span> z: &lt;12 (袋后) ↔ ≥20 (袋前无缝翻层)</div>
+        <div><span class="hl">Local Clip:</span> 仅在袋内贴袋底局部裁切，全过程 α=1</div>
+      </div>
+    </aside>
+
+    <!-- iPhone Interactive Stage -->
+    <main class="stage-wrap">
+      <div class="iphone-bezel">
+        <div class="iphone-screen" id="phone-screen">
+          <div class="dynamic-island"></div>
+          <div class="status-bar">
+            <span>9:41</span>
+            <div class="status-icons">
+              <span>5G</span>
+              <div class="battery"><div class="battery-fill"></div></div>
+            </div>
+          </div>
+
+          <!-- Folders Header -->
+          <header class="top-header" id="folders-header">
+            <div class="glass-pill">folders</div>
+            <div class="header-actions">
+              <button class="glass-circle" title="新建文件夹">+</button>
+              <button class="glass-circle" title="搜索">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>
+                </svg>
+              </button>
+            </div>
+          </header>
+
+          <!-- Detail Header -->
+          <header class="detail-header" id="detail-header">
+            <button class="glass-circle" id="btn-back" title="返回文件夹">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <path d="M15 18l-6-6 6-6"></path>
+              </svg>
+            </button>
+            <div class="detail-pill-title">
+              <span class="detail-dot" id="detail-dot"></span>
+              <span class="detail-name" id="detail-name">抖音</span>
+              <span class="detail-count" id="detail-count">共7条</span>
+            </div>
+            <div class="header-actions">
+              <button class="glass-circle" title="搜索">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path>
+                </svg>
+              </button>
+            </div>
+          </header>
+
+          <!-- Backdrop between inactive tiers and active tier -->
+          <div class="detail-backdrop" id="detail-backdrop"></div>
+
+          <!-- Single-DOM Cabinet + Live Cards Stage -->
+          <div class="cabinet-stage" id="cabinet-stage"></div>
+
+          <!-- iOS 26 Low-profile Liquid Glass Tab Bar -->
+          <nav class="ios26-tabbar" id="ios26-tabbar">
+            <div class="tab-pill">
+              <div class="tab-item">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+                <span>瀑布流</span>
+              </div>
+              <div class="tab-item">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M7 16V4m0 0-3 3m3-3 3 3M17 8v12m0 0-3-3m3 3 3-3"/></svg>
+                <span>同步</span>
+              </div>
+              <div class="tab-item active">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"/></svg>
+                <span>文件夹</span>
+              </div>
+            </div>
+            <div class="fab-orb">+</div>
+          </nav>
+
+          <!-- Card Detail Lightbox -->
+          <div class="viewer-overlay" id="viewer-overlay">
+            <div class="viewer-sheet" id="viewer-sheet">
+              <div class="viewer-hero" id="viewer-hero">
+                <button class="viewer-close" id="viewer-close">×</button>
+              </div>
+              <div class="viewer-content">
+                <h2 id="viewer-title">标题</h2>
+                <p id="viewer-desc">详细内容</p>
+                <div class="viewer-chips" id="viewer-chips"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="home-indicator"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+<script>
+(() => {
+  // === 1. Exact quiet-md Fade 4-Substep Damped Spring ===
+  class Fade {
+    constructor(val = 0, k = 250, c = 27) {
+      this.p = val;
+      this.to = val;
+      this.v = 0;
+      this.k = k;
+      this.c = c;
+    }
+    step(dt) {
+      if (Math.abs(this.p - this.to) < 0.0015 && Math.abs(this.v) < 0.015) {
+        this.p = this.to;
+        this.v = 0;
+        return false;
+      }
+      const subDt = dt * 0.25;
+      for (let i = 0; i < 4; i++) {
+        const a = this.k * (this.to - this.p) - this.c * this.v;
+        this.v += a * subDt;
+        this.p += this.v * subDt;
+      }
+      return true;
+    }
+  }
+
+  function clamp(v, lo, hi) { return v < lo ? lo : v > hi ? hi : v; }
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function smoothstep(edge0, edge1, x) {
+    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  // === 2. Cabinet Geometry & Resting Card Slots ===
+  const SCREEN_W = 390;
+  const SCREEN_H = 844;
+  const TIER_LEFT = 16;
+  const TIER_W = 358;
+  const FIRST_TIER_TOP = 112;
+  const TIER_STEP = 104;
+  const LIP_TOP = 84;
+  const POCKET_BOTTOM = 150;
+  const U_CLEAR = 0.36;
+  const TAB_W = 122;
+  const TAB_X = [10, 62, 118, 174, 226];
+
+  // Side-by-side 3 depth layers inside pocket (each node is a real 174px wide card scaled cleanly)
+  const REST_VISIBLE_SLOTS = [
+    { x: 28,  yLocal: 34, scale: 0.72 },
+    { x: 128, yLocal: 42, scale: 0.74 },
+    { x: 226, yLocal: 50, scale: 0.76 }
+  ];
+  const HIDDEN_X_LANES = [40, 130, 220];
+
+  // === 3. Rich Offline Vector Artwork Generator for Real-Post Cards ===
+  function createArtworkSVG(artKind, accent) {
+    switch (artKind) {
+      case "nails":
+        return `<svg viewBox="0 0 180 140" xmlns="http://www.w3.org/2000/svg">
+          <defs><linearGradient id="gN" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#FDE2D8"/><stop offset="100%" stop-color="#D9785F"/></linearGradient></defs>
+          <rect width="180" height="140" fill="url(#gN)"/>
+          <circle cx="132" cy="36" r="24" fill="rgba(255,255,255,0.28)"/>
+          <rect x="26" y="42" width="32" height="78" rx="16" fill="#F9E9E4" stroke="#E0B6AA" stroke-width="1.5"/>
+          <rect x="29" y="46" width="26" height="26" rx="13" fill="#E85A2A"/>
+          <rect x="72" y="28" width="34" height="92" rx="17" fill="#F9E9E4" stroke="#E0B6AA" stroke-width="1.5"/>
+          <rect x="75" y="32" width="28" height="28" rx="14" fill="#F4A261"/>
+          <rect x="120" y="50" width="32" height="70" rx="16" fill="#F9E9E4" stroke="#E0B6AA" stroke-width="1.5"/>
+          <rect x="123" y="54" width="26" height="24" rx="12" fill="#843B62"/>
+          <circle cx="42" cy="56" r="3" fill="#FFF"/><circle cx="89" cy="43" r="3.5" fill="#FFF"/>
+        </svg>`;
+      case "ui":
+        return `<svg viewBox="0 0 180 120" xmlns="http://www.w3.org/2000/svg">
+          <rect width="180" height="120" fill="#ECECE7"/>
+          <rect x="16" y="16" width="148" height="88" rx="14" fill="#FFFFFF" stroke="#D8D8D2"/>
+          <rect x="28" y="28" width="64" height="10" rx="5" fill="#141413"/>
+          <rect x="28" y="46" width="124" height="32" rx="10" fill="${accent}" opacity="0.16"/>
+          <circle cx="44" cy="62" r="8" fill="${accent}"/>
+          <rect x="58" y="56" width="70" height="5" rx="2.5" fill="#141413" opacity="0.72"/>
+          <rect x="58" y="65" width="46" height="4" rx="2" fill="#777771"/>
+          <rect x="28" y="86" width="124" height="10" rx="5" fill="#E5E5DF"/>
+        </svg>`;
+      case "arch":
+        return `<svg viewBox="0 0 180 130" xmlns="http://www.w3.org/2000/svg">
+          <defs><linearGradient id="gA" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#D7E0E8"/><stop offset="100%" stop-color="#8FA0B0"/></linearGradient></defs>
+          <rect width="180" height="130" fill="url(#gA)"/>
+          <polygon points="0,130 62,36 116,130" fill="#464E56"/>
+          <polygon points="62,36 116,130 136,130 82,24" fill="#2A3036"/>
+          <polygon points="94,130 140,48 180,104 180,130" fill="#5D6670"/>
+          <circle cx="38" cy="34" r="14" fill="#FFF7E2" opacity="0.9"/>
+        </svg>`;
+      case "film":
+        return `<svg viewBox="0 0 180 130" xmlns="http://www.w3.org/2000/svg">
+          <defs><linearGradient id="gF" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#221D2E"/><stop offset="100%" stop-color="#8E3B46"/></linearGradient></defs>
+          <rect width="180" height="130" fill="url(#gF)"/>
+          <circle cx="115" cy="56" r="32" fill="#FF7B54" opacity="0.78"/>
+          <circle cx="98" cy="64" r="22" fill="#FFB26B" opacity="0.7"/>
+          <rect x="14" y="102" width="152" height="6" rx="3" fill="rgba(255,255,255,0.22)"/>
+          <rect x="14" y="102" width="94" height="6" rx="3" fill="#FF7B54"/>
+          <circle cx="108" cy="105" r="5" fill="#FFF"/>
+        </svg>`;
+      case "code":
+        return `<svg viewBox="0 0 180 120" xmlns="http://www.w3.org/2000/svg">
+          <rect width="180" height="120" fill="#161B22"/>
+          <rect x="14" y="14" width="152" height="92" rx="10" fill="#21262D" stroke="#30363D"/>
+          <path d="M 26 78 L 50 64 L 74 70 L 98 42 L 122 48 L 152 28" fill="none" stroke="#3FB950" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="98" cy="42" r="4" fill="#58A6FF"/><circle cx="152" cy="28" r="4" fill="#3FB950"/>
+          <rect x="26" y="88" width="54" height="6" rx="3" fill="#8B949E" opacity="0.55"/>
+          <rect x="88" y="88" width="38" height="6" rx="3" fill="#F0883E" opacity="0.8"/>
+        </svg>`;
+      case "quote":
+        return `<svg viewBox="0 0 180 130" xmlns="http://www.w3.org/2000/svg">
+          <defs><linearGradient id="gQ" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#1E3A8A"/><stop offset="100%" stop-color="#2563EB"/></linearGradient></defs>
+          <rect width="180" height="130" fill="url(#gQ)"/>
+          <rect x="16" y="18" width="148" height="94" rx="14" fill="rgba(255,255,255,0.95)"/>
+          <circle cx="38" cy="40" r="10" fill="#2563EB"/>
+          <rect x="54" y="34" width="60" height="5" rx="2.5" fill="#111827"/>
+          <rect x="54" y="43" width="38" height="4" rx="2" fill="#6B7280"/>
+          <rect x="28" y="60" width="124" height="7" rx="3.5" fill="#1F2937" opacity="0.85"/>
+          <rect x="28" y="73" width="108" height="7" rx="3.5" fill="#374151" opacity="0.72"/>
+          <rect x="28" y="86" width="76" height="7" rx="3.5" fill="#6B7280" opacity="0.6"/>
+        </svg>`;
+      case "anime":
+        return `<svg viewBox="0 0 180 130" xmlns="http://www.w3.org/2000/svg">
+          <defs><linearGradient id="gM" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="#D9F99D"/><stop offset="100%" stop-color="#65A30D"/></linearGradient></defs>
+          <rect width="180" height="130" fill="url(#gM)"/>
+          <circle cx="90" cy="65" r="24" fill="rgba(20,20,19,0.72)"/>
+          <polygon points="84,54 84,76 104,65" fill="#FFFFFF"/>
+          <rect x="20" y="102" width="140" height="5" rx="2.5" fill="rgba(0,0,0,0.2)"/>
+          <rect x="20" y="102" width="78" height="5" rx="2.5" fill="#141413"/>
+        </svg>`;
+      default:
+        return `<svg viewBox="0 0 180 130" xmlns="http://www.w3.org/2000/svg">
+          <rect width="180" height="130" fill="#23191E"/>
+          <rect x="24" y="24" width="32" height="32" rx="4" fill="#EF4444"/>
+          <rect x="64" y="24" width="32" height="32" rx="4" fill="#F59E0B"/>
+          <rect x="104" y="24" width="52" height="32" rx="4" fill="#3B82F6"/>
+          <rect x="24" y="64" width="72" height="42" rx="6" fill="#10B981"/>
+          <rect x="104" y="64" width="52" height="42" rx="6" fill="#E5E7EB"/>
+        </svg>`;
+    }
+  }
+
+  // Folder dataset
+  const FOLDERS = [
+    {
+      id: "douyin", num: "01", name: "抖音", shortCount: "7 条", countLabel: "7 条收藏",
+      tabPos: 0, backColor: "#CE451A", lipColor: "#EB5E2E", lightInk: false,
+      cards: [
+        { title: "天冷了。低像素氛围美甲参考 · 实况动图", author: "b@N.Jv", media: "实况", h: 204, thumbH: 132, art: "nails", dot: "#E85A2A", tag: "美甲" },
+        { title: "iOS 26 液态玻璃质感控件与高光过渡", author: "设计师阿明", media: "视频", h: 174, thumbH: 102, art: "ui", dot: "#141413", tag: "动效" },
+        { title: "极简桌面文件整理：把文件夹做成叠级柜", author: "Recall Lab", media: "图文", h: 186, thumbH: 114, art: "arch", dot: "#F59E0B", tag: "UI" },
+        { title: "夜间人像高反差调色 LUT 参数整理", author: "胶片日记", media: "动图", h: 196, thumbH: 124, art: "film", dot: "#DC2626", tag: "摄影" },
+        { title: "冬日暖光室内构图 12 组机位拆分", author: "光影研究所", media: "视频", h: 178, thumbH: 106, art: "arch", dot: "#2563EB", tag: "构图" },
+        { title: "SwiftUI 原生阴影与毛玻璃性能对比", author: "MetalCraft", media: "笔记", h: 168, thumbH: 96, art: "code", dot: "#10B981", tag: "Swift" },
+        { title: "复古 CCD 低像素颗粒感预设参数", author: "Lofi 胶卷", media: "实况", h: 182, thumbH: 110, art: "nails", dot: "#6B7280", tag: "后期" }
+      ]
+    },
+    {
+      id: "x", num: "02", name: "X", shortCount: "6 条", countLabel: "6 条收藏",
+      tabPos: 1, backColor: "#1440B8", lipColor: "#235AF0", lightInk: false,
+      cards: [
+        { title: "看到这些丝滑的卡片物理交互，心情都愉悦了", author: "观默", media: "视频", h: 214, thumbH: 142, art: "quote", dot: "#2563EB", tag: "交互" },
+        { title: "Folder Animation · metalforge.xyz 物理弹簧", author: "sucodee", media: "动图", h: 174, thumbH: 102, art: "ui", dot: "#141413", tag: "Demo" },
+        { title: "多数 ASCII 滤镜只是字符矩阵，动态材质才抓人", author: "Yarry", media: "视频", h: 198, thumbH: 126, art: "anime", dot: "#65A30D", tag: "Shader" },
+        { title: "Light version looks even better · 浅色玻璃文件夹", author: "Adi", media: "设计", h: 182, thumbH: 110, art: "ui", dot: "#F59E0B", tag: "概念" },
+        { title: "Open-sourcing spatial canvas browser soon", author: "Daryl", media: "开源", h: 168, thumbH: 96, art: "code", dot: "#10B981", tag: "Canvas" },
+        { title: "Reversible spring state machine for iOS tabs", author: "Rauno F.", media: "笔记", h: 176, thumbH: 104, art: "quote", dot: "#374151", tag: "Motion" }
+      ]
+    },
+    {
+      id: "bilibili", num: "03", name: "B站", shortCount: "5 条", countLabel: "5 条收藏",
+      tabPos: 2, backColor: "#85AE21", lipColor: "#A5D434", lightInk: true,
+      cards: [
+        { title: "是你的头发的动态 · 哔哩哔哩高帧率修复", author: "番剧混剪", media: "视频", h: 196, thumbH: 124, art: "anime", dot: "#65A30D", tag: "动画" },
+        { title: "10 分钟看懂阻尼弹簧四阶子步积分原理", author: "图形学小站", media: "教程", h: 178, thumbH: 106, art: "code", dot: "#F59E0B", tag: "数学" },
+        { title: "独立开发 iOS 26 客户端从零上架完整复盘", author: "IndieBoy", media: "专栏", h: 188, thumbH: 116, art: "ui", dot: "#2563EB", tag: "独立" },
+        { title: "局部局域网设备互传：Bonjour + WebSocket", author: "网络底层", media: "笔记", h: 172, thumbH: 100, art: "code", dot: "#10B981", tag: "局域网" },
+        { title: "包豪斯色彩在现代桌面系统中的排印应用", author: "字体狂人", media: "图文", h: 184, thumbH: 112, art: "arch", dot: "#E85A2A", tag: "排版" }
+      ]
+    },
+    {
+      id: "github", num: "04", name: "GitHub", shortCount: "5 条", countLabel: "5 条收藏",
+      tabPos: 3, backColor: "#171B20", lipColor: "#262C34", lightInk: false,
+      cards: [
+        { title: "s1dashu/quiet-md · Fade 弹簧与文件夹展开源码", author: "s1dashu", media: "Repo", h: 186, thumbH: 114, art: "code", dot: "#1F2937", tag: "Rust" },
+        { title: "abs-code/stitch-skills · Agent 技能编排规范", author: "abs-code", media: "Repo", h: 176, thumbH: 104, art: "ui", dot: "#4B5563", tag: "Skills" },
+        { title: "SwiftUI MatchedGeometryEffect 可逆插值补丁", author: "apple-oss", media: "Gist", h: 194, thumbH: 122, art: "quote", dot: "#2563EB", tag: "SwiftUI" },
+        { title: "Zero-copy LAN transfer protocol in SwiftNIO", author: "nio-team", media: "Repo", h: 172, thumbH: 100, art: "code", dot: "#10B981", tag: "NIO" },
+        { title: "iOS LivePhoto MOV + HEIC 合成与重放工具", author: "media-kit", media: "Repo", h: 182, thumbH: 110, art: "film", dot: "#E85A2A", tag: "AVKit" }
+      ]
+    },
+    {
+      id: "xiaoheihe", num: "05", name: "小黑盒", shortCount: "5 条", countLabel: "5 条收藏",
+      tabPos: 4, backColor: "#B32219", lipColor: "#DD352A", lightInk: false,
+      cards: [
+        { title: "Steam 新品节独立游戏像素美术精选清单", author: "盒友精选", media: "图文", h: 194, thumbH: 122, art: "pixel", dot: "#DC2626", tag: "游戏" },
+        { title: "移动端分享页 SSR 直出图片无损提取研究", author: "抓取日志", media: "技术", h: 176, thumbH: 104, art: "code", dot: "#F59E0B", tag: "解析" },
+        { title: "小黑盒 2026 年度视觉设计语言更新解析", author: "DesignBox", media: "图文", h: 188, thumbH: 116, art: "ui", dot: "#2563EB", tag: "视觉" },
+        { title: "手柄振动 HD Rumble 曲线与弹簧反馈映射", author: "硬核玩家", media: "评测", h: 174, thumbH: 102, art: "pixel", dot: "#65A30D", tag: "手感" },
+        { title: "机械键盘极简客制化配列配色档案", author: "KeyLab", media: "图集", h: 182, thumbH: 110, art: "arch", dot: "#1F2937", tag: "外设" }
+      ]
+    }
+  ];
+
+  // === 4. Slanted Folder Backplate & Minimalist Front Lip Builders ===
+  function buildBackplateSVG(tabPos, fillColor) {
+    const tx = TAB_X[tabPos];
+    const txEnd = tx + TAB_W;
+    // Smooth shoulder curves around staggered cascading tab (`tabPos` 0..4), with 10px tapered bottom
+    const leftShoulder = tx <= 14
+      ? `M 4,38 L 4,14 C 4,6 9,2 18,2 L ${txEnd - 10},2 C ${txEnd - 2},2 ${txEnd + 2},8 ${txEnd + 8},18 C ${txEnd + 11},23 ${txEnd + 15},25 ${txEnd + 21},25`
+      : `M 4,38 C 4,29 10,25 20,25 L ${tx - 21},25 C ${tx - 15},25 ${tx - 11},23 ${tx - 8},18 C ${tx - 2},8 ${tx + 2},2 ${tx + 10},2 L ${txEnd - 10},2 C ${txEnd - 2},2 ${txEnd + 2},8 ${txEnd + 8},18 C ${txEnd + 11},23 ${txEnd + 15},25 ${txEnd + 21},25`;
+    const rightShoulder = txEnd >= 344
+      ? `L 340,2 C 349,2 354,6 354,14 L 354,38`
+      : `L 338,25 C 348,25 354,29 354,38`;
+
+    const d = `${leftShoulder} ${rightShoulder} L 346,142 C 345,148 340,151 333,151 L 25,151 C 18,151 13,148 12,142 Z`;
+    return `
+      <svg class="tier-backplate-svg" viewBox="0 0 358 154" xmlns="http://www.w3.org/2000/svg">
+        <path d="${d}" fill="${fillColor}" />
+        <path d="${d}" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="1.2" />
+      </svg>`;
+  }
+
+  function buildFrontLipSVG(fillColor) {
+    // Clean minimalist matte tapered front lip (NO extra giant title block)
+    const d = "M 5,11 C 4,4 9,0 18,0 L 340,0 C 349,0 354,4 353,11 L 346,59 C 345,65 340,68 333,68 L 25,68 C 18,68 13,65 12,59 Z";
+    return `
+      <svg class="tier-front-lip-svg" viewBox="0 0 358 72" xmlns="http://www.w3.org/2000/svg">
+        <path d="${d}" fill="${fillColor}" />
+        <path d="M 10,1.5 L 348,1.5" stroke="rgba(255,255,255,0.34)" stroke-width="1.2" stroke-linecap="round" />
+        <path d="${d}" fill="none" stroke="rgba(0,0,0,0.08)" stroke-width="1" />
+      </svg>`;
+  }
+
+  function computeMasonryTargets(folder) {
+    const padX = 16;
+    const gap = 10;
+    const colW = (SCREEN_W - padX * 2 - gap) / 2; // 174px
+    const colY = [114, 114];
+    return folder.cards.map((card) => {
+      const col = colY[0] <= colY[1] ? 0 : 1;
+      const x = padX + col * (colW + gap);
+      const y = colY[col];
+      colY[col] += card.h + gap;
+      return { x, y, w: colW, h: card.h };
+    });
+  }
+
+  // === 5. DOM References ===
+  const cabinetStage = document.getElementById("cabinet-stage");
+  const foldersHeader = document.getElementById("folders-header");
+  const detailHeader = document.getElementById("detail-header");
+  const detailBackdrop = document.getElementById("detail-backdrop");
+  const tabBar = document.getElementById("ios26-tabbar");
+  const detailDot = document.getElementById("detail-dot");
+  const detailName = document.getElementById("detail-name");
+  const detailCount = document.getElementById("detail-count");
+
+  const viewerOverlay = document.getElementById("viewer-overlay");
+  const viewerSheet = document.getElementById("viewer-sheet");
+  const viewerHero = document.getElementById("viewer-hero");
+  const viewerTitle = document.getElementById("viewer-title");
+  const viewerDesc = document.getElementById("viewer-desc");
+  const viewerChips = document.getElementById("viewer-chips");
+  const viewerClose = document.getElementById("viewer-close");
+
+  const ctrlScrub = document.getElementById("ctrl-scrub");
+  const valScrub = document.getElementById("val-scrub");
+  const ctrlK = document.getElementById("ctrl-k");
+  const valK = document.getElementById("val-k");
+  const ctrlC = document.getElementById("ctrl-c");
+  const valC = document.getElementById("val-c");
+  const ctrlStagger = document.getElementById("ctrl-stagger");
+  const valStagger = document.getElementById("val-stagger");
+  const btnToggleActive = document.getElementById("btn-toggle-active");
+  const btnSlowmo = document.getElementById("btn-slowmo");
+  const btnBack = document.getElementById("btn-back");
+
+  const cfg = { k: 250, c: 27, staggerMs: 24, speed: 1.0 };
+  const progressSpring = new Fade(0, cfg.k, cfg.c);
+  const viewerSpring = new Fade(0, 1000, 60);
+  let activeFolderIdx = 0;
+  let manualScrub = false;
+  let scrollTop = 0;
+  let tierNodes = [];
+
+  // Create ONE real CollectionCard DOM element reused seamlessly in pocket & masonry grid
+  function createCardElement(folder, card) {
+    const el = document.createElement("div");
+    el.className = "file-card";
+    el.style.height = card.h + "px";
+    el.innerHTML = `
+      <div class="fc-thumb" style="height:${card.thumbH}px;">
+        ${createArtworkSVG(card.art, folder.lipColor)}
+      </div>
+      <div class="fc-body">
+        <div class="fc-title">${card.title}</div>
+        <div class="fc-foot">
+          <span class="fc-author">
+            <span class="fc-dot" style="background:${card.dot};"></span>
+            <span>${card.author}</span>
+          </span>
+          <span>${card.tag}</span>
+        </div>
+      </div>`;
+    el.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (progressSpring.p > 0.90) openViewer(folder, card);
+    });
+    return el;
+  }
+
+  function applyCardPlacement(item, x, y, s, zIdx, pocketY, applyPocketClip, blurPx = 0) {
+    const el = item.el;
+    el.style.transform = `translate3d(${x.toFixed(2)}px, ${y.toFixed(2)}px, 0) scale(${s.toFixed(4)})`;
+    el.style.zIndex = String(zIdx);
+    el.style.opacity = "1";
+    el.style.filter = blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : "none";
+
+    if (applyPocketClip) {
+      const overflowScreen = (y + item.card.h * s) - (pocketY + POCKET_BOTTOM);
+      if (overflowScreen > 0.5) {
+        const bottomClipLocal = overflowScreen / s;
+        el.style.clipPath = `inset(-40px -20px ${bottomClipLocal.toFixed(2)}px -20px)`;
+      } else {
+        el.style.clipPath = "none";
+      }
+    } else {
+      el.style.clipPath = "none";
+    }
+  }
+
+  // Build all 5 folders directly with their real cards inside (ZERO proxy nodes)
+  function buildCabinet() {
+    cabinetStage.innerHTML = "";
+    tierNodes = [];
+
+    FOLDERS.forEach((folder, folderIdx) => {
+      const restTop = FIRST_TIER_TOP + folderIdx * TIER_STEP;
+      const targets = computeMasonryTargets(folder);
+
+      const tierEl = document.createElement("div");
+      tierEl.className = "cabinet-tier" + (folder.lightInk ? " light-ink" : "");
+      tierEl.style.zIndex = String(15 + folderIdx);
+
+      // Backplate + slanted tab title
+      const backEl = document.createElement("div");
+      backEl.className = "tier-backplate";
+      backEl.innerHTML = `
+        ${buildBackplateSVG(folder.tabPos, folder.backColor)}
+        <div class="tier-tab-label" style="left:${TAB_X[folder.tabPos]}px; width:${TAB_W}px;">
+          <span class="tier-tab-name">${folder.name}</span><span class="tier-tab-count">共${folder.cards.length}条</span>
+        </div>`;
+
+      // Real cards
+      const cardItems = folder.cards.map((card, cardIdx) => {
+        const el = createCardElement(folder, card);
+        let restX, restYLocal, restScale;
+        if (cardIdx < 3) {
+          const slot = REST_VISIBLE_SLOTS[cardIdx];
+          restX = slot.x;
+          restYLocal = slot.yLocal;
+          restScale = slot.scale;
+        } else {
+          restX = HIDDEN_X_LANES[cardIdx % HIDDEN_X_LANES.length];
+          restYLocal = LIP_TOP + 12;
+          restScale = 0.72;
+        }
+        return { el, card, idx: cardIdx, target: targets[cardIdx], restX, restYLocal, restScale };
+      });
+
+      // Minimalist matte tapered front lip
+      const frontEl = document.createElement("div");
+      frontEl.className = "tier-front-lip";
+      frontEl.innerHTML = buildFrontLipSVG(folder.lipColor);
+
+      // Tap hit-target (zero hover animations)
+      const hitEl = document.createElement("div");
+      hitEl.className = "tier-hit-area";
+      hitEl.addEventListener("click", () => openFolder(folderIdx));
+
+      tierEl.appendChild(backEl);
+      cardItems.forEach((it) => tierEl.appendChild(it.el));
+      tierEl.appendChild(frontEl);
+      tierEl.appendChild(hitEl);
+      cabinetStage.appendChild(tierEl);
+
+      const node = { folder, folderIdx, restTop, tierEl, backEl, frontEl, hitEl, cardItems };
+      resetTierToRest(node);
+      tierNodes.push(node);
+    });
+  }
+
+  function resetTierToRest(node, dy = 0, opacity = 1, blurPx = 0) {
+    const pocketY = node.restTop + dy;
+    const f = blurPx > 0.05 ? `blur(${blurPx.toFixed(2)}px)` : "none";
+    node.tierEl.style.zIndex = String(15 + node.folderIdx);
+    node.tierEl.style.opacity = String(opacity);
+    node.backEl.style.display = "block";
+    node.backEl.style.transform = `translate3d(0, ${pocketY.toFixed(2)}px, 0)`;
+    node.backEl.style.filter = f;
+    node.frontEl.style.display = "block";
+    node.frontEl.style.transform = `translate3d(0, ${(pocketY + LIP_TOP).toFixed(2)}px, 0)`;
+    node.frontEl.style.filter = f;
+    node.hitEl.style.transform = `translate3d(0, ${pocketY.toFixed(2)}px, 0)`;
+    node.hitEl.style.pointerEvents = dy === 0 ? "auto" : "none";
+
+    const count = node.cardItems.length;
+    node.cardItems.forEach((item) => {
+      item.el.style.pointerEvents = "none";
+      const zIdx = 2 + (count - item.idx); // strictly behind front lip (z: 14)
+      applyCardPlacement(item, item.restX, pocketY + item.restYLocal, item.restScale, zIdx, pocketY, true, blurPx);
+    });
+  }
+
+  function syncDetailHeader(folder) {
+    detailDot.style.background = folder.lipColor;
+    detailName.textContent = folder.name;
+    detailCount.textContent = "共" + folder.cards.length + "条";
+  }
+
+  // === 6. Single-DOM Deterministic Reversible Transition Renderer (t ∈ [0, 1]) ===
+  function renderTransition(rawT) {
+    const t = clamp(rawT, 0, 1);
+
+    if (!manualScrub) {
+      ctrlScrub.value = String(Math.round(t * 1000));
+    }
+    valScrub.textContent = Math.round(t * 100) + "%";
+
+    const activeNode = tierNodes[activeFolderIdx];
+    syncDetailHeader(activeNode.folder);
+
+    if (t <= 0.0008) {
+      tierNodes.forEach((n) => resetTierToRest(n, 0, 1, 0));
+      foldersHeader.style.opacity = "1";
+      foldersHeader.style.pointerEvents = "auto";
+      detailHeader.style.opacity = "0";
+      detailHeader.classList.remove("interactive");
+      detailBackdrop.style.opacity = "0";
+      tabBar.style.transform = "translate3d(0, 0, 0)";
+      tabBar.style.opacity = "1";
+      return;
+    }
+
+    // Neighbor tiers slide away smoothly (u1: 0 -> 0.36) with velocity motion blur
+    const u1 = smoothstep(0.0, 0.36, t);
+    const nBlur = (t > 0.0008 && t < 0.999) ? (4 * u1 * (1 - u1)) * 2.0 : 0;
+    tierNodes.forEach((node, idx) => {
+      if (idx === activeFolderIdx) return;
+      const dy = idx < activeFolderIdx
+        ? -(node.restTop + 200) * u1
+        : (SCREEN_H - node.restTop + 60) * u1;
+      resetTierToRest(node, dy, 1 - u1 * 0.15, nBlur);
+    });
+
+    // Bottom Liquid Glass Tab Bar & Progressive Blur Headers
+    tabBar.style.transform = `translate3d(0, ${(110 * u1).toFixed(2)}px, 0)`;
+    tabBar.style.opacity = String(1 - smoothstep(0.0, 0.34, t));
+    foldersHeader.style.opacity = String(1 - smoothstep(0.0, 0.32, t));
+    foldersHeader.style.pointerEvents = t < 0.25 ? "auto" : "none";
+    detailBackdrop.style.opacity = String(smoothstep(0.30, 0.50, t));
+    detailHeader.style.opacity = String(smoothstep(0.24, 0.56, t));
+    detailHeader.classList.toggle("interactive", t > 0.72);
+
+    // Elevate active folder cleanly above #detail-backdrop (z: 50) ONLY after t >= 0.28 (zero neighbor overlap)
+    activeNode.tierEl.style.zIndex = t >= 0.28 ? "70" : String(15 + activeFolderIdx);
+    activeNode.tierEl.style.opacity = "1";
+    activeNode.hitEl.style.pointerEvents = "none";
+
+    // Pocket trajectory: holds firmly at launchY while cards clear lip (0..0.54), drops away on 0.54..0.96.
+    const launchY = clamp(activeNode.restTop + 120, 380, 500);
+    const pocketLiftU = smoothstep(0.0, 0.28, t);
+    const pocketDropU = smoothstep(0.54, 0.96, t);
+    const pocketY = lerp(activeNode.restTop, launchY, pocketLiftU) + pocketDropU * (880 - launchY);
+    const pBlur = (t > 0.0008 && t < 0.999)
+      ? (4 * pocketLiftU * (1 - pocketLiftU) * 1.6) + (4 * pocketDropU * (1 - pocketDropU) * 2.4)
+      : 0;
+    const pFilter = pBlur > 0.05 ? `blur(${pBlur.toFixed(2)}px)` : "none";
+
+    const pocketVisible = t < 0.985;
+    activeNode.backEl.style.display = pocketVisible ? "block" : "none";
+    activeNode.frontEl.style.display = pocketVisible ? "block" : "none";
+    activeNode.backEl.style.transform = `translate3d(0, ${pocketY.toFixed(2)}px, 0)`;
+    activeNode.backEl.style.filter = pFilter;
+    activeNode.frontEl.style.transform = `translate3d(0, ${(pocketY + LIP_TOP).toFixed(2)}px, 0)`;
+    activeNode.frontEl.style.filter = pFilter;
+
+    const activeScroll = scrollTop * smoothstep(0.75, 1.0, t);
+    const staggerNorm = clamp(cfg.staggerMs / 900, 0, 0.032);
+    const count = activeNode.cardItems.length;
+    const denom = 2 * U_CLEAR * (1 - U_CLEAR); // 0.4608
+
+    activeNode.cardItems.forEach((item) => {
+      const delay = Math.min(item.idx, 6) * staggerNorm;
+      const span = 0.76;
+      const u = smoothstep(delay, Math.min(0.98, delay + span), t);
+
+      const s = lerp(item.restScale, 1.0, u);
+      const sClear = lerp(item.restScale, 1.0, U_CLEAR);
+
+      const p0x = item.restX;
+      const p0y = pocketY + item.restYLocal;
+      const mx = lerp(item.restX, item.target.x, 0.38);
+      const my = (pocketY + LIP_TOP) - item.card.h * sClear - 22;
+      const p1x = item.target.x;
+      const p1y = item.target.y - activeScroll;
+
+      // Quadratic Bézier forced exactly through M at u = U_CLEAR (0.36)
+      const w0 = (1 - U_CLEAR) * (1 - U_CLEAR);
+      const w2 = U_CLEAR * U_CLEAR;
+      const cx = (mx - w0 * p0x - w2 * p1x) / denom;
+      const cy = (my - w0 * p0y - w2 * p1y) / denom;
+
+      const oneMinusU = 1 - u;
+      const x = oneMinusU * oneMinusU * p0x + 2 * oneMinusU * u * cx + u * u * p1x;
+      const y = oneMinusU * oneMinusU * p0y + 2 * oneMinusU * u * cy + u * u * p1y;
+
+      const isAboveLip = u >= U_CLEAR;
+      const zIdx = isAboveLip ? (20 + count - item.idx) : (2 + count - item.idx);
+      const cardBlur = (t > 0.0008 && t < 0.999) ? (4 * u * (1 - u)) * 2.6 : 0;
+
+      item.el.style.pointerEvents = t > 0.90 ? "auto" : "none";
+      applyCardPlacement(item, x, y, s, zIdx, pocketY, !isAboveLip, cardBlur);
+    });
+  }
+
+  // === 7. Open / Close / Viewer Triggers ===
+  function openFolder(idx) {
+    manualScrub = false;
+    if (progressSpring.p <= 0.01) {
+      activeFolderIdx = idx;
+      scrollTop = 0;
+    }
+    progressSpring.k = cfg.k;
+    progressSpring.c = cfg.c;
+    progressSpring.to = 1;
+    startLoop();
+  }
+
+  function closeFolder() {
+    manualScrub = false;
+    progressSpring.k = cfg.k;
+    progressSpring.c = cfg.c;
+    progressSpring.to = 0;
+    startLoop();
+  }
+
+  function openViewer(folder, card) {
+    viewerTitle.textContent = card.title;
+    viewerDesc.textContent = `来自「${folder.name}」文件夹 · 该卡片就是刚刚从叠级袋口飞出并落位在全屏瀑布流中的同一张卡片。`;
+    viewerHero.innerHTML = `${createArtworkSVG(card.art, folder.lipColor)}<button class="viewer-close" id="viewer-close-dyn">×</button>`;
+    document.getElementById("viewer-close-dyn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      closeViewer();
+    });
+    viewerChips.innerHTML = `<span class="viewer-chip">${card.media}</span><span class="viewer-chip">${card.tag}</span><span class="viewer-chip">@${card.author}</span>`;
+    viewerOverlay.classList.add("active");
+    viewerSpring.to = 1;
+    startLoop();
+  }
+
+  function closeViewer() {
+    viewerSpring.to = 0;
+    startLoop();
+  }
+
+  // === 8. Main Animation Loop ===
+  let rafId = null;
+  let lastTime = 0;
+  function tick(now) {
+    const rawDt = lastTime ? Math.min((now - lastTime) * 0.001, 0.032) : 0.016;
+    lastTime = now;
+    const dt = rawDt * cfg.speed;
+
+    let moving = false;
+    if (!manualScrub) {
+      if (progressSpring.step(dt)) moving = true;
+      renderTransition(progressSpring.p);
+    }
+
+    if (viewerSpring.step(dt)) moving = true;
+    const vp = clamp(viewerSpring.p, 0, 1.08);
+    if (vp > 0.002 || viewerSpring.to > 0) {
+      viewerOverlay.style.background = `rgba(16, 16, 15, ${(clamp(vp, 0, 1) * 0.44).toFixed(3)})`;
+      viewerSheet.style.opacity = String(clamp(vp * 1.25, 0, 1));
+      const sc = lerp(0.84, 1.0, vp);
+      const ty = lerp(28, 0, vp);
+      viewerSheet.style.transform = `translate3d(0, ${ty.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+    } else {
+      viewerOverlay.classList.remove("active");
+      viewerSheet.style.opacity = "0";
+    }
+
+    if (moving) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      rafId = null;
+      lastTime = 0;
+    }
+  }
+
+  function startLoop() {
+    if (!rafId) {
+      lastTime = 0;
+      rafId = requestAnimationFrame(tick);
+    }
+  }
+
+  // Wheel Scroll Inside Open Masonry Folder
+  document.getElementById("phone-screen").addEventListener("wheel", (e) => {
+    if (progressSpring.p < 0.96 || viewerSpring.p > 0.05) return;
+    e.preventDefault();
+    const maxScroll = Math.max(0, 620 - SCREEN_H + 140);
+    scrollTop = clamp(scrollTop + e.deltaY * 0.7, 0, maxScroll);
+    renderTransition(progressSpring.p);
+  }, { passive: false });
+
+  // Controls Wiring
+  ctrlScrub.addEventListener("input", () => {
+    manualScrub = true;
+    const val = Number(ctrlScrub.value) / 1000;
+    progressSpring.p = val;
+    progressSpring.to = val;
+    progressSpring.v = 0;
+    renderTransition(val);
+  });
+
+  ctrlK.addEventListener("input", () => {
+    cfg.k = Number(ctrlK.value);
+    valK.textContent = String(cfg.k);
+    progressSpring.k = cfg.k;
+    clearActivePreset();
+  });
+  ctrlC.addEventListener("input", () => {
+    cfg.c = Number(ctrlC.value);
+    valC.textContent = String(cfg.c);
+    progressSpring.c = cfg.c;
+    clearActivePreset();
+  });
+  ctrlStagger.addEventListener("input", () => {
+    cfg.staggerMs = Number(ctrlStagger.value);
+    valStagger.textContent = cfg.staggerMs + " ms";
+    if (progressSpring.p > 0) renderTransition(progressSpring.p);
+  });
+
+  const PRESETS = {
+    crisp:  { k: 250, c: 27, staggerMs: 24 },
+    silk:   { k: 210, c: 21, staggerMs: 32 },
+    snappy: { k: 340, c: 37, staggerMs: 12 }
+  };
+  const presetBtns = document.querySelectorAll(".preset-btn");
+  function clearActivePreset() {
+    presetBtns.forEach((b) => b.classList.remove("active"));
+  }
+  presetBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      clearActivePreset();
+      btn.classList.add("active");
+      const p = PRESETS[btn.dataset.preset];
+      cfg.k = p.k; cfg.c = p.c; cfg.staggerMs = p.staggerMs;
+      ctrlK.value = String(p.k); valK.textContent = String(p.k);
+      ctrlC.value = String(p.c); valC.textContent = String(p.c);
+      ctrlStagger.value = String(p.staggerMs); valStagger.textContent = p.staggerMs + " ms";
+      progressSpring.k = p.k;
+      progressSpring.c = p.c;
+    });
+  });
+
+  btnToggleActive.addEventListener("click", () => {
+    if (progressSpring.p > 0.5) closeFolder();
+    else openFolder(activeFolderIdx);
+  });
+
+  btnSlowmo.addEventListener("click", () => {
+    cfg.speed = cfg.speed === 1.0 ? 0.25 : 1.0;
+    const isSlow = cfg.speed < 1.0;
+    btnSlowmo.textContent = isSlow ? "0.25× 慢动作：开" : "0.25× 慢动作：关";
+    btnSlowmo.classList.toggle("toggled", isSlow);
+  });
+
+  btnBack.addEventListener("click", () => closeFolder());
+  viewerClose.addEventListener("click", (e) => { e.stopPropagation(); closeViewer(); });
+  viewerOverlay.addEventListener("click", (e) => { if (e.target === viewerOverlay) closeViewer(); });
+
+  // Initial mount
+  buildCabinet();
+  renderTransition(0);
+})();
+</script>
+</body>
+</html>

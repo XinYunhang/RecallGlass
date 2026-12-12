@@ -808,3 +808,296 @@ fileprivate extension Color {
         )
     }
 }
+
+// MARK: - Slanted Tapered Cabinet Geometry & Resting Tier View (v2.3)
+
+enum SlantedCabinetMetrics {
+    static let tierStep: CGFloat = 104
+    static let tierHeight: CGFloat = 154
+    static let lipTop: CGFloat = 84
+    static let lipHeight: CGFloat = 72
+    static let pocketBottom: CGFloat = 150
+    static let uClear: CGFloat = 0.36
+    static let horizontalPadding: CGFloat = 16
+    static let cardSpacing: CGFloat = 10
+
+    struct RestSlot {
+        let xFraction: CGFloat
+        let yLocal: CGFloat
+        let scale: CGFloat
+    }
+
+    static let visibleRestSlots: [RestSlot] = [
+        RestSlot(xFraction: 28.0 / 358.0, yLocal: 34, scale: 0.72),
+        RestSlot(xFraction: 128.0 / 358.0, yLocal: 42, scale: 0.74),
+        RestSlot(xFraction: 226.0 / 358.0, yLocal: 50, scale: 0.76)
+    ]
+
+    static let hiddenXLaneFractions: [CGFloat] = [
+        40.0 / 358.0,
+        130.0 / 358.0,
+        220.0 / 358.0
+    ]
+
+    static func clamp(_ v: CGFloat, _ lo: CGFloat, _ hi: CGFloat) -> CGFloat {
+        min(max(v, lo), hi)
+    }
+
+    static func lerp(_ a: CGFloat, _ b: CGFloat, _ t: CGFloat) -> CGFloat {
+        a + (b - a) * t
+    }
+
+    static func smoothstep(_ edge0: CGFloat, _ edge1: CGFloat, _ x: CGFloat) -> CGFloat {
+        guard edge1 != edge0 else { return x >= edge1 ? 1 : 0 }
+        let t = clamp((x - edge0) / (edge1 - edge0), 0, 1)
+        return t * t * (3 - 2 * t)
+    }
+
+    static func bellSpeed(_ u: CGFloat) -> CGFloat {
+        let clamped = clamp(u, 0, 1)
+        return 4 * clamped * (1 - clamped)
+    }
+
+    static func tabWidth(for tierWidth: CGFloat) -> CGFloat {
+        clamp(tierWidth * 0.35, 118, 140)
+    }
+
+    static func tabStartX(tabPos: Int, tierWidth: CGFloat) -> CGFloat {
+        let slot = ((tabPos % 5) + 5) % 5
+        let tabW = tabWidth(for: tierWidth)
+        let minX: CGFloat = 10
+        let maxX = max(minX, tierWidth - 10 - tabW)
+        return minX + (maxX - minX) * (CGFloat(slot) / 4.0)
+    }
+
+    static func masonryCardWidth(for screenWidth: CGFloat) -> CGFloat {
+        let gridWidth = max(screenWidth - horizontalPadding * 2, 240)
+        return (gridWidth - cardSpacing) * 0.5
+    }
+
+    static func estimatedCardHeight(for item: CollectedItem, colWidth: CGFloat) -> CGFloat {
+        let hasCover = item.coverLocalPath != nil
+            || item.coverRemoteURL != nil
+            || item.mediaItems.first?.localImagePath != nil
+            || item.mediaItems.first?.remoteImageURL != nil
+        if hasCover {
+            return colWidth / max(item.coverAspectRatio, 0.45) + 84
+        }
+        return 132
+    }
+}
+
+struct SlantedCabinetBackplateShape: Shape {
+    var tabPos: Int
+
+    var animatableData: Double {
+        get { Double(tabPos) }
+        set { tabPos = Int(newValue.rounded()) }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        let tabW = SlantedCabinetMetrics.tabWidth(for: w)
+        let tx = SlantedCabinetMetrics.tabStartX(tabPos: tabPos, tierWidth: w)
+        let txEnd = min(w - 10, tx + tabW)
+
+        var p = Path()
+        if tx <= 16 {
+            p.move(to: CGPoint(x: 4, y: 38))
+            p.addLine(to: CGPoint(x: 4, y: 14))
+            p.addCurve(to: CGPoint(x: 18, y: 2), control1: CGPoint(x: 4, y: 6), control2: CGPoint(x: 9, y: 2))
+            p.addLine(to: CGPoint(x: txEnd - 10, y: 2))
+            p.addCurve(
+                to: CGPoint(x: txEnd + 8, y: 18),
+                control1: CGPoint(x: txEnd - 2, y: 2),
+                control2: CGPoint(x: txEnd + 2, y: 8)
+            )
+            p.addCurve(
+                to: CGPoint(x: txEnd + 21, y: 25),
+                control1: CGPoint(x: txEnd + 11, y: 23),
+                control2: CGPoint(x: txEnd + 15, y: 25)
+            )
+        } else {
+            p.move(to: CGPoint(x: 4, y: 38))
+            p.addCurve(to: CGPoint(x: 20, y: 25), control1: CGPoint(x: 4, y: 29), control2: CGPoint(x: 10, y: 25))
+            p.addLine(to: CGPoint(x: tx - 21, y: 25))
+            p.addCurve(
+                to: CGPoint(x: tx - 8, y: 18),
+                control1: CGPoint(x: tx - 15, y: 25),
+                control2: CGPoint(x: tx - 11, y: 23)
+            )
+            p.addCurve(
+                to: CGPoint(x: tx + 10, y: 2),
+                control1: CGPoint(x: tx - 2, y: 8),
+                control2: CGPoint(x: tx + 2, y: 2)
+            )
+            p.addLine(to: CGPoint(x: txEnd - 10, y: 2))
+            if txEnd < w - 16 {
+                p.addCurve(
+                    to: CGPoint(x: txEnd + 8, y: 18),
+                    control1: CGPoint(x: txEnd - 2, y: 2),
+                    control2: CGPoint(x: txEnd + 2, y: 8)
+                )
+                p.addCurve(
+                    to: CGPoint(x: txEnd + 21, y: 25),
+                    control1: CGPoint(x: txEnd + 11, y: 23),
+                    control2: CGPoint(x: txEnd + 15, y: 25)
+                )
+            }
+        }
+
+        if txEnd >= w - 16 {
+            p.addLine(to: CGPoint(x: w - 18, y: 2))
+            p.addCurve(to: CGPoint(x: w - 4, y: 14), control1: CGPoint(x: w - 9, y: 2), control2: CGPoint(x: w - 4, y: 6))
+            p.addLine(to: CGPoint(x: w - 4, y: 38))
+        } else {
+            p.addLine(to: CGPoint(x: w - 20, y: 25))
+            p.addCurve(to: CGPoint(x: w - 4, y: 38), control1: CGPoint(x: w - 10, y: 25), control2: CGPoint(x: w - 4, y: 29))
+        }
+
+        p.addLine(to: CGPoint(x: w - 12, y: h - 12))
+        p.addCurve(to: CGPoint(x: w - 25, y: h - 3), control1: CGPoint(x: w - 13, y: h - 6), control2: CGPoint(x: w - 18, y: h - 3))
+        p.addLine(to: CGPoint(x: 25, y: h - 3))
+        p.addCurve(to: CGPoint(x: 12, y: h - 12), control1: CGPoint(x: 18, y: h - 3), control2: CGPoint(x: 13, y: h - 6))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct SlantedCabinetFrontLipShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let w = rect.width
+        let h = rect.height
+        var p = Path()
+        p.move(to: CGPoint(x: 5, y: 11))
+        p.addCurve(to: CGPoint(x: 18, y: 0), control1: CGPoint(x: 4, y: 4), control2: CGPoint(x: 9, y: 0))
+        p.addLine(to: CGPoint(x: w - 18, y: 0))
+        p.addCurve(to: CGPoint(x: w - 5, y: 11), control1: CGPoint(x: w - 9, y: 0), control2: CGPoint(x: w - 4, y: 4))
+        p.addLine(to: CGPoint(x: w - 12, y: h - 13))
+        p.addCurve(to: CGPoint(x: w - 25, y: h - 4), control1: CGPoint(x: w - 13, y: h - 7), control2: CGPoint(x: w - 18, y: h - 4))
+        p.addLine(to: CGPoint(x: 25, y: h - 4))
+        p.addCurve(to: CGPoint(x: 12, y: h - 13), control1: CGPoint(x: 18, y: h - 4), control2: CGPoint(x: 13, y: h - 7))
+        p.closeSubpath()
+        return p
+    }
+}
+
+struct SlantedCabinetBackplateView: View {
+    let tabPos: Int
+    let title: String
+    let itemCount: Int
+    let theme: BauhausPocketTheme
+    let tierWidth: CGFloat
+
+    var body: some View {
+        let tabW = SlantedCabinetMetrics.tabWidth(for: tierWidth)
+        let tabX = SlantedCabinetMetrics.tabStartX(tabPos: tabPos, tierWidth: tierWidth)
+
+        ZStack(alignment: .topLeading) {
+            SlantedCabinetBackplateShape(tabPos: tabPos)
+                .fill(theme.backColor)
+                .overlay(
+                    SlantedCabinetBackplateShape(tabPos: tabPos)
+                        .stroke(Color.white.opacity(0.22), lineWidth: 1.1)
+                )
+                .shadow(color: .black.opacity(0.08), radius: 8, y: -2)
+                .shadow(color: .black.opacity(0.08), radius: 12, y: 6)
+
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .bold, design: .rounded))
+                    .lineLimit(1)
+                Text("共\(itemCount)条")
+                    .font(.system(size: 10, weight: .semibold))
+                    .monospacedDigit()
+                    .opacity(0.80)
+            }
+            .foregroundStyle(theme.primaryTextColor)
+            .frame(width: tabW, height: 22)
+            .offset(x: tabX, y: 5)
+        }
+        .frame(width: tierWidth, height: SlantedCabinetMetrics.tierHeight, alignment: .topLeading)
+    }
+}
+
+struct SlantedCabinetFrontLipView: View {
+    let theme: BauhausPocketTheme
+    let tierWidth: CGFloat
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            SlantedCabinetFrontLipShape()
+                .fill(
+                    LinearGradient(
+                        colors: [theme.topColor, theme.bottomColor],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .overlay(
+                    SlantedCabinetFrontLipShape()
+                        .stroke(Color.black.opacity(0.08), lineWidth: 0.8)
+                )
+                .overlay(alignment: .top) {
+                    Rectangle()
+                        .fill(Color.white.opacity(theme.topHighlightOpacity))
+                        .frame(height: 1.2)
+                        .padding(.horizontal, 12)
+                        .padding(.top, 1)
+                }
+        }
+        .frame(width: tierWidth, height: SlantedCabinetMetrics.lipHeight)
+        .shadow(color: .black.opacity(0.14), radius: 5, y: -2)
+        .shadow(color: theme.shadowColor.opacity(0.22), radius: 10, y: 6)
+    }
+}
+
+struct SlantedCabinetFolderTierView: View {
+    let index: Int
+    let title: String
+    let theme: BauhausPocketTheme
+    let items: [CollectedItem]
+    let tierWidth: CGFloat
+
+    private var previewItems: [CollectedItem] {
+        let sorted = items.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            return lhs.createdAt > rhs.createdAt
+        }
+        return Array(sorted.prefix(3))
+    }
+
+    var body: some View {
+        let colWidth = SlantedCabinetMetrics.masonryCardWidth(for: tierWidth + SlantedCabinetMetrics.horizontalPadding * 2)
+
+        ZStack(alignment: .topLeading) {
+            SlantedCabinetBackplateView(
+                tabPos: index % 5,
+                title: title,
+                itemCount: items.count,
+                theme: theme,
+                tierWidth: tierWidth
+            )
+            .zIndex(1)
+
+            ForEach(Array(previewItems.enumerated()), id: \.element.id) { slotIdx, item in
+                let slot = SlantedCabinetMetrics.visibleRestSlots[slotIdx]
+                let clipHeight = max(12, SlantedCabinetMetrics.pocketBottom - slot.yLocal)
+                CollectionCardView(item: item)
+                    .frame(width: colWidth)
+                    .scaleEffect(slot.scale, anchor: .topLeading)
+                    .frame(width: colWidth * slot.scale, height: clipHeight, alignment: .topLeading)
+                    .clipped()
+                    .offset(x: tierWidth * slot.xFraction, y: slot.yLocal)
+                    .zIndex(Double(2 + (previewItems.count - slotIdx)))
+            }
+
+            SlantedCabinetFrontLipView(theme: theme, tierWidth: tierWidth)
+                .offset(y: SlantedCabinetMetrics.lipTop)
+                .zIndex(14)
+        }
+        .frame(width: tierWidth, height: SlantedCabinetMetrics.tierHeight, alignment: .topLeading)
+        .contentShape(Rectangle())
+    }
+}
