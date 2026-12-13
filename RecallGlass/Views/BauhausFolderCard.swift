@@ -858,16 +858,58 @@ enum SlantedCabinetMetrics {
         return 4 * clamped * (1 - clamped)
     }
 
-    static func tabWidth(for tierWidth: CGFloat) -> CGFloat {
-        clamp(tierWidth * 0.35, 118, 140)
+    static func tabWidth(for tierWidth: CGFloat, title: String = "", itemCount: Int = 0) -> CGFloat {
+        if title.isEmpty {
+            return clamp(tierWidth * 0.35, 118, 140)
+        }
+        var cjk: CGFloat = 0
+        var ascii: CGFloat = 0
+        for ch in title {
+            if ch.isASCII {
+                ascii += 1
+            } else {
+                cjk += 1
+            }
+        }
+        let countLen = CGFloat("共\(itemCount)条".count)
+        let est = cjk * 13.0 + ascii * 7.6 + countLen * 8.5 + 36
+        return clamp(est, 128, min(tierWidth * 0.62, 224))
     }
 
-    static func tabStartX(tabPos: Int, tierWidth: CGFloat) -> CGFloat {
+    static func tabStartX(tabPos: Int, tierWidth: CGFloat, tabWidth: CGFloat? = nil) -> CGFloat {
         let slot = ((tabPos % 5) + 5) % 5
-        let tabW = tabWidth(for: tierWidth)
+        let tabW = tabWidth ?? self.tabWidth(for: tierWidth)
         let minX: CGFloat = 10
         let maxX = max(minX, tierWidth - 10 - tabW)
         return minX + (maxX - minX) * (CGFloat(slot) / 4.0)
+    }
+
+    static func restSlot(
+        index: Int,
+        visibleCount: Int,
+        tierWidth: CGFloat,
+        colWidth: CGFloat
+    ) -> (xLocal: CGFloat, yLocal: CGFloat, scale: CGFloat) {
+        if index >= 3 {
+            return (
+                xLocal: tierWidth * hiddenXLaneFractions[index % hiddenXLaneFractions.count],
+                yLocal: lipTop + 12,
+                scale: 0.72
+            )
+        }
+        if visibleCount <= 1 {
+            let scale: CGFloat = 0.76
+            let centeredX = max(16, (tierWidth - colWidth * scale) * 0.5)
+            return (xLocal: centeredX, yLocal: 40, scale: scale)
+        }
+        if visibleCount == 2 {
+            let xFrac: CGFloat = (index == 0) ? 0.14 : 0.54
+            let yLocal: CGFloat = (index == 0) ? 38 : 46
+            let scale: CGFloat = (index == 0) ? 0.74 : 0.76
+            return (xLocal: tierWidth * xFrac, yLocal: yLocal, scale: scale)
+        }
+        let slot = visibleRestSlots[index]
+        return (xLocal: tierWidth * slot.xFraction, yLocal: slot.yLocal, scale: slot.scale)
     }
 
     static func masonryCardWidth(for screenWidth: CGFloat) -> CGFloat {
@@ -889,6 +931,7 @@ enum SlantedCabinetMetrics {
 
 struct SlantedCabinetBackplateShape: Shape {
     var tabPos: Int
+    var customTabWidth: CGFloat? = nil
 
     var animatableData: Double {
         get { Double(tabPos) }
@@ -898,26 +941,28 @@ struct SlantedCabinetBackplateShape: Shape {
     func path(in rect: CGRect) -> Path {
         let w = rect.width
         let h = rect.height
-        let tabW = SlantedCabinetMetrics.tabWidth(for: w)
-        let tx = SlantedCabinetMetrics.tabStartX(tabPos: tabPos, tierWidth: w)
+        let tabW = customTabWidth ?? SlantedCabinetMetrics.tabWidth(for: w)
+        let tx = SlantedCabinetMetrics.tabStartX(tabPos: tabPos, tierWidth: w, tabWidth: tabW)
         let txEnd = min(w - 10, tx + tabW)
 
         var p = Path()
-        if tx <= 16 {
+        if tx <= 38 {
             p.move(to: CGPoint(x: 4, y: 38))
             p.addLine(to: CGPoint(x: 4, y: 14))
             p.addCurve(to: CGPoint(x: 18, y: 2), control1: CGPoint(x: 4, y: 6), control2: CGPoint(x: 9, y: 2))
             p.addLine(to: CGPoint(x: txEnd - 10, y: 2))
-            p.addCurve(
-                to: CGPoint(x: txEnd + 8, y: 18),
-                control1: CGPoint(x: txEnd - 2, y: 2),
-                control2: CGPoint(x: txEnd + 2, y: 8)
-            )
-            p.addCurve(
-                to: CGPoint(x: txEnd + 21, y: 25),
-                control1: CGPoint(x: txEnd + 11, y: 23),
-                control2: CGPoint(x: txEnd + 15, y: 25)
-            )
+            if txEnd < w - 38 {
+                p.addCurve(
+                    to: CGPoint(x: txEnd + 8, y: 18),
+                    control1: CGPoint(x: txEnd - 2, y: 2),
+                    control2: CGPoint(x: txEnd + 2, y: 8)
+                )
+                p.addCurve(
+                    to: CGPoint(x: txEnd + 21, y: 25),
+                    control1: CGPoint(x: txEnd + 11, y: 23),
+                    control2: CGPoint(x: txEnd + 15, y: 25)
+                )
+            }
         } else {
             p.move(to: CGPoint(x: 4, y: 38))
             p.addCurve(to: CGPoint(x: 20, y: 25), control1: CGPoint(x: 4, y: 29), control2: CGPoint(x: 10, y: 25))
@@ -933,7 +978,7 @@ struct SlantedCabinetBackplateShape: Shape {
                 control2: CGPoint(x: tx + 2, y: 2)
             )
             p.addLine(to: CGPoint(x: txEnd - 10, y: 2))
-            if txEnd < w - 16 {
+            if txEnd < w - 38 {
                 p.addCurve(
                     to: CGPoint(x: txEnd + 8, y: 18),
                     control1: CGPoint(x: txEnd - 2, y: 2),
@@ -947,7 +992,7 @@ struct SlantedCabinetBackplateShape: Shape {
             }
         }
 
-        if txEnd >= w - 16 {
+        if txEnd >= w - 38 {
             p.addLine(to: CGPoint(x: w - 18, y: 2))
             p.addCurve(to: CGPoint(x: w - 4, y: 14), control1: CGPoint(x: w - 9, y: 2), control2: CGPoint(x: w - 4, y: 6))
             p.addLine(to: CGPoint(x: w - 4, y: 38))
@@ -991,14 +1036,14 @@ struct SlantedCabinetBackplateView: View {
     let tierWidth: CGFloat
 
     var body: some View {
-        let tabW = SlantedCabinetMetrics.tabWidth(for: tierWidth)
-        let tabX = SlantedCabinetMetrics.tabStartX(tabPos: tabPos, tierWidth: tierWidth)
+        let tabW = SlantedCabinetMetrics.tabWidth(for: tierWidth, title: title, itemCount: itemCount)
+        let tabX = SlantedCabinetMetrics.tabStartX(tabPos: tabPos, tierWidth: tierWidth, tabWidth: tabW)
 
         ZStack(alignment: .topLeading) {
-            SlantedCabinetBackplateShape(tabPos: tabPos)
+            SlantedCabinetBackplateShape(tabPos: tabPos, customTabWidth: tabW)
                 .fill(theme.backColor)
                 .overlay(
-                    SlantedCabinetBackplateShape(tabPos: tabPos)
+                    SlantedCabinetBackplateShape(tabPos: tabPos, customTabWidth: tabW)
                         .stroke(Color.white.opacity(0.22), lineWidth: 1.1)
                 )
                 .shadow(color: .black.opacity(0.08), radius: 8, y: -2)
@@ -1008,11 +1053,13 @@ struct SlantedCabinetBackplateView: View {
                 Text(title)
                     .font(.system(size: 12.5, weight: .bold, design: .rounded))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
                 Text("共\(itemCount)条")
                     .font(.system(size: 10, weight: .semibold))
                     .monospacedDigit()
                     .opacity(0.80)
             }
+            .padding(.horizontal, 10)
             .foregroundStyle(theme.primaryTextColor)
             .frame(width: tabW, height: 22)
             .offset(x: tabX, y: 5)
@@ -1082,14 +1129,20 @@ struct SlantedCabinetFolderTierView: View {
             .zIndex(1)
 
             ForEach(Array(previewItems.enumerated()), id: \.element.id) { slotIdx, item in
-                let slot = SlantedCabinetMetrics.visibleRestSlots[slotIdx]
-                let clipHeight = max(12, SlantedCabinetMetrics.pocketBottom - slot.yLocal)
+                let slot = SlantedCabinetMetrics.restSlot(
+                    index: slotIdx,
+                    visibleCount: previewItems.count,
+                    tierWidth: tierWidth,
+                    colWidth: colWidth
+                )
+                let maskH = max(12, (SlantedCabinetMetrics.pocketBottom - slot.yLocal) / slot.scale)
                 CollectionCardView(item: item)
                     .frame(width: colWidth)
+                    .mask(alignment: .top) {
+                        Rectangle().frame(height: maskH)
+                    }
                     .scaleEffect(slot.scale, anchor: .topLeading)
-                    .frame(width: colWidth * slot.scale, height: clipHeight, alignment: .topLeading)
-                    .clipped()
-                    .offset(x: tierWidth * slot.xFraction, y: slot.yLocal)
+                    .offset(x: slot.xLocal, y: slot.yLocal)
                     .zIndex(Double(2 + (previewItems.count - slotIdx)))
             }
 
