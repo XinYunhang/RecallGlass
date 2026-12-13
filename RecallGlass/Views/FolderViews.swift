@@ -481,7 +481,7 @@ struct FoldersTabView: View {
     }
 }
 
-// MARK: - 120fps Reversible Bézier Fly-Out & Subtle Motion Blur Transition Overlay (v2.3.1)
+// MARK: - 120fps Pre-Cached Metal Bézier Transition Overlay (v2.3.3)
 
 private struct UnfoldCardSlot: Identifiable {
     let item: CollectedItem
@@ -490,27 +490,44 @@ private struct UnfoldCardSlot: Identifiable {
     var id: UUID { item.id }
 }
 
+private struct NeighborTierSnapshot: Identifiable {
+    let id: String
+    let index: Int
+    let title: String
+    let theme: BauhausPocketTheme
+    let previewItems: [CollectedItem]
+    let totalCount: Int
+    let restTop: CGFloat
+}
+
+private struct FlyingCardSpec: Identifiable {
+    let item: CollectedItem
+    let idx: Int
+    let restX: CGFloat
+    let restYLocal: CGFloat
+    let restScale: CGFloat
+    let p1x: CGFloat
+    let p1y: CGFloat
+    let targetH: CGFloat
+    let isMeasured: Bool
+    var id: UUID { item.id }
+}
+
 private struct CabinetTransitionCanvas: View, Animatable {
     var progress: CGFloat
-    let entries: [FolderDirectoryItem]
-    let allItems: [CollectedItem]
+    let neighbors: [NeighborTierSnapshot]
     let activeIndex: Int
+    let activeRestTop: CGFloat
+    let newFolderRestTop: CGFloat
+    let totalEntriesCount: Int
     let theme: BauhausPocketTheme
     let folderTitle: String
-    let folderItems: [CollectedItem]
-    let animatedItems: [CollectedItem]
-    let measuredFrames: [UUID: CGRect]
-    let fallbackTargets: [UUID: CGRect]
+    let totalFolderItemCount: Int
+    let flyingCards: [FlyingCardSpec]
     let colWidth: CGFloat
+    let tierWidth: CGFloat
     let containerSize: CGSize
-    let containerMinY: CGFloat
-    let originRect: CGRect
-    let stackOriginGlobalY: CGFloat?
-    let tierMinYs: [String: CGFloat]
-    let parentSearchVisible: Bool
-    let parentSearchText: String
     let scrollSnapshot: CGFloat
-    let orderStore: FolderOrderStore
 
     var animatableData: CGFloat {
         get { progress }
@@ -527,63 +544,28 @@ private struct CabinetTransitionCanvas: View, Animatable {
         let clipHeight: CGFloat
     }
 
-    private func tierRestLocalY(for idx: Int, entryID: String) -> CGFloat {
-        if let stackY = stackOriginGlobalY {
-            return (stackY + CGFloat(idx) * SlantedCabinetMetrics.tierStep) - containerMinY
-        }
-        if let mappedY = tierMinYs[entryID] {
-            return mappedY - containerMinY
-        }
-        return (originRect.minY + CGFloat(idx - activeIndex) * SlantedCabinetMetrics.tierStep) - containerMinY
-    }
-
     private func computeCardPose(
-        idx: Int,
-        item: CollectedItem,
+        spec: FlyingCardSpec,
         t: CGFloat,
-        tierWidth: CGFloat,
         pocketY: CGFloat,
         activeScroll: CGFloat
     ) -> CardPose {
-        let staggerNorm: CGFloat = 15.0 / 900.0
-        let delay = CGFloat(min(idx, 6)) * staggerNorm
-        let u = SlantedCabinetMetrics.smoothstep(delay, min(0.96, delay + 0.68), t)
+        let staggerNorm: CGFloat = 0.036
+        let delay = CGFloat(min(spec.idx, 6)) * staggerNorm
+        let u = SlantedCabinetMetrics.smoothstep(delay, min(0.98, delay + 0.76), t)
 
-        let slot = SlantedCabinetMetrics.restSlot(
-            index: idx,
-            visibleCount: animatedItems.count,
-            tierWidth: tierWidth,
-            colWidth: colWidth
-        )
-        let restX = SlantedCabinetMetrics.horizontalPadding + slot.xLocal
-        let restYLocal = slot.yLocal
-        let restScale = slot.scale
-
-        let p1x: CGFloat
-        let p1y: CGFloat
-        let targetH: CGFloat
-        if let measured = measuredFrames[item.id] {
-            p1x = measured.minX
-            p1y = measured.minY
-            targetH = measured.height
-        } else if let fallback = fallbackTargets[item.id] {
-            p1x = fallback.minX
-            p1y = fallback.minY - activeScroll
-            targetH = fallback.height
-        } else {
-            p1x = SlantedCabinetMetrics.horizontalPadding
-            p1y = 62 - activeScroll
-            targetH = SlantedCabinetMetrics.estimatedCardHeight(for: item, colWidth: colWidth)
-        }
+        let p1x = spec.p1x
+        let p1y = spec.isMeasured ? spec.p1y : (spec.p1y - activeScroll)
+        let targetH = spec.targetH
 
         let uClear = SlantedCabinetMetrics.uClear
         let denom = 2 * uClear * (1 - uClear)
-        let s = SlantedCabinetMetrics.lerp(restScale, 1.0, u)
-        let sClear = SlantedCabinetMetrics.lerp(restScale, 1.0, uClear)
+        let s = SlantedCabinetMetrics.lerp(spec.restScale, 1.0, u)
+        let sClear = SlantedCabinetMetrics.lerp(spec.restScale, 1.0, uClear)
 
-        let p0x = restX
-        let p0y = pocketY + restYLocal
-        let mx = SlantedCabinetMetrics.lerp(restX, p1x, 0.38)
+        let p0x = spec.restX
+        let p0y = pocketY + spec.restYLocal
+        let mx = SlantedCabinetMetrics.lerp(spec.restX, p1x, 0.38)
         let effectiveH = min(targetH, 230)
         let rawMy = (pocketY + SlantedCabinetMetrics.lipTop) - effectiveH * sClear - 18
         let my = max(76, rawMy)
@@ -598,10 +580,10 @@ private struct CabinetTransitionCanvas: View, Animatable {
         let y = oneMinusU * oneMinusU * p0y + 2 * oneMinusU * u * cy + u * u * p1y
 
         let isAboveLip = u >= uClear
-        let cardZ = isAboveLip ? Double(20 + max(0, 12 - idx)) : Double(2 + max(0, 12 - idx))
-        let cardBlur = (t > 0.001 && t < 0.999) ? SlantedCabinetMetrics.bellSpeed(u) * 1.2 : 0
+        let cardZ = isAboveLip ? Double(20 + max(0, 12 - spec.idx)) : Double(2 + max(0, 12 - spec.idx))
+        let cardBlur = (t > 0.002 && t < 0.998) ? SlantedCabinetMetrics.bellSpeed(u) * 0.75 : 0
         let visibleBottomY = pocketY + SlantedCabinetMetrics.pocketBottom
-        let clipH = max(0, (visibleBottomY - y) / max(s, 0.01))
+        let clipH = max(1, (visibleBottomY - y) / max(s, 0.01))
 
         return CardPose(
             x: x,
@@ -616,220 +598,104 @@ private struct CabinetTransitionCanvas: View, Animatable {
 
     var body: some View {
         let t = SlantedCabinetMetrics.clamp(progress, 0, 1)
-        let tierWidth = max(containerSize.width - SlantedCabinetMetrics.horizontalPadding * 2, 260)
-        let activeRestTop = tierRestLocalY(for: activeIndex, entryID: entries[activeIndex].id)
+        let u1 = SlantedCabinetMetrics.smoothstep(0.0, 0.42, t)
 
-        let u1 = SlantedCabinetMetrics.smoothstep(0.0, 0.34, t)
-        let nBlur = (t > 0.001 && t < 0.999) ? SlantedCabinetMetrics.bellSpeed(u1) * 1.0 : 0
-
-        let launchY = SlantedCabinetMetrics.clamp(activeRestTop + 36, activeRestTop, containerSize.height * 0.32)
-        let liftU = SlantedCabinetMetrics.smoothstep(0.0, 0.22, t)
-        let dropU = SlantedCabinetMetrics.smoothstep(0.36, 0.68, t)
+        let launchY = SlantedCabinetMetrics.clamp(activeRestTop + 36, activeRestTop, containerSize.height * 0.34)
+        let liftU = SlantedCabinetMetrics.smoothstep(0.0, 0.28, t)
+        let dropU = SlantedCabinetMetrics.smoothstep(0.42, 0.82, t)
         let pocketY = SlantedCabinetMetrics.lerp(activeRestTop, launchY, liftU) + dropU * (containerSize.height + 90 - launchY)
-        let pocketAlpha = Double(1.0 - SlantedCabinetMetrics.smoothstep(0.56, 0.72, t))
-        let pBlur = (t > 0.001 && t < 0.999)
-            ? (SlantedCabinetMetrics.bellSpeed(liftU) * 0.7 + SlantedCabinetMetrics.bellSpeed(dropU) * 1.0)
-            : 0
+        let pocketAlpha = Double(1.0 - SlantedCabinetMetrics.smoothstep(0.66, 0.84, t))
 
-        let activeScroll = scrollSnapshot * SlantedCabinetMetrics.smoothstep(0.72, 1.0, t)
-        let enumeratedCards = Array(animatedItems.enumerated())
-        let activeZ: Double = t >= 0.24 ? 70.0 : Double(15 + activeIndex)
+        let activeScroll = scrollSnapshot * SlantedCabinetMetrics.smoothstep(0.75, 1.0, t)
+        let activeZ: Double = t >= 0.28 ? 70.0 : Double(15 + activeIndex)
 
-        let stackHeight = entries.isEmpty
-            ? 0
-            : CGFloat(entries.count - 1) * SlantedCabinetMetrics.tierStep + SlantedCabinetMetrics.tierHeight
-        let firstRestTop = entries.isEmpty ? activeRestTop : tierRestLocalY(for: 0, entryID: entries[0].id)
-        let newFolderRestTop = firstRestTop + stackHeight + 18
         let newFolderDy = (containerSize.height - newFolderRestTop + 60) * u1
-        let newFolderAlpha = Double(1.0 - SlantedCabinetMetrics.smoothstep(0.0, 0.24, t))
-
-        let foldersHeaderAlpha = Double(1.0 - SlantedCabinetMetrics.smoothstep(0.0, 0.18, t))
-        let detailHeaderAlpha = Double(SlantedCabinetMetrics.smoothstep(0.28, 0.50, t))
+        let newFolderAlpha = Double(1.0 - SlantedCabinetMetrics.smoothstep(0.0, 0.30, t))
 
         ZStack(alignment: .topLeading) {
-            // 0. Smoothly fade backdrop from 0 -> 1 over 0.02..0.24 so system iOS 26 Tab Bar fades cleanly without popping
-            LiquidHeaderBackdrop()
-                .opacity(Double(SlantedCabinetMetrics.smoothstep(0.02, 0.24, t)))
-                .zIndex(0)
+            // 1. Pre-cached neighbor tiers (pure GPU transform, zero per-frame filter/sort/blur)
+            ForEach(neighbors) { neighbor in
+                let dy = neighbor.index < activeIndex
+                    ? -(neighbor.restTop + 200) * u1
+                    : (containerSize.height - neighbor.restTop + 60) * u1
 
-            // 1. Sliding neighbor tiers
-            ForEach(Array(entries.enumerated()), id: \.element.id) { idx, entry in
-                if idx != activeIndex {
-                    let restTop = tierRestLocalY(for: idx, entryID: entry.id)
-                    let isNearScreen = restTop + SlantedCabinetMetrics.tierHeight >= -40 && restTop <= containerSize.height + 100
-                    if isNearScreen {
-                        let dy = idx < activeIndex
-                            ? -(restTop + 200) * u1
-                            : (containerSize.height - restTop + 60) * u1
-                        let neighborTheme = orderStore.theme(for: entry, fallbackIndex: idx)
-                        let neighborItems = entry.items(from: allItems)
-
-                        SlantedCabinetFolderTierView(
-                            index: idx,
-                            title: entry.displayTitle,
-                            theme: neighborTheme,
-                            items: neighborItems,
-                            tierWidth: tierWidth
-                        )
-                        .offset(x: SlantedCabinetMetrics.horizontalPadding, y: restTop + dy)
-                        .blur(radius: nBlur)
-                        .opacity(1.0 - Double(u1) * 0.25)
-                        .zIndex(Double(15 + idx))
-                    }
-                }
+                SlantedCabinetFolderTierView(
+                    index: neighbor.index,
+                    title: neighbor.title,
+                    theme: neighbor.theme,
+                    items: neighbor.previewItems,
+                    tierWidth: tierWidth,
+                    totalCountOverride: neighbor.totalCount,
+                    preSortedPreviews: neighbor.previewItems
+                )
+                .padding(14)
+                .drawingGroup()
+                .padding(-14)
+                .offset(x: SlantedCabinetMetrics.horizontalPadding, y: neighbor.restTop + dy)
+                .opacity(1.0 - Double(u1) * 0.25)
+                .zIndex(Double(15 + neighbor.index))
             }
 
-            // 1b. Mirrored bottom New Folder dashed card slides away with lower tiers
+            // 1b. Mirrored bottom New Folder dashed card
             if newFolderAlpha > 0.01 && newFolderRestTop < containerSize.height + 40 {
                 BauhausNewFolderCard(compact: true)
                     .frame(width: tierWidth)
+                    .drawingGroup()
                     .offset(x: SlantedCabinetMetrics.horizontalPadding, y: newFolderRestTop + newFolderDy)
                     .opacity(newFolderAlpha)
-                    .zIndex(Double(15 + entries.count))
+                    .zIndex(Double(15 + totalEntriesCount))
             }
 
-            // 2. Active folder isolated stacking context
+            // 2. Active folder isolated stacking context (pre-rasterized Metal textures)
             ZStack(alignment: .topLeading) {
                 if pocketAlpha > 0.01 {
                     SlantedCabinetBackplateView(
                         tabPos: activeIndex % 5,
                         title: folderTitle,
-                        itemCount: folderItems.count,
+                        itemCount: totalFolderItemCount,
                         theme: theme,
                         tierWidth: tierWidth
                     )
+                    .padding(14)
+                    .drawingGroup()
+                    .padding(-14)
                     .offset(x: SlantedCabinetMetrics.horizontalPadding, y: pocketY)
-                    .blur(radius: pBlur)
                     .opacity(pocketAlpha)
                     .zIndex(1)
                 }
 
-                ForEach(enumeratedCards, id: \.element.id) { idx, item in
+                ForEach(flyingCards) { spec in
                     let pose = computeCardPose(
-                        idx: idx,
-                        item: item,
+                        spec: spec,
                         t: t,
-                        tierWidth: tierWidth,
                         pocketY: pocketY,
                         activeScroll: activeScroll
                     )
+                    let maxCardH = spec.targetH + 40
+                    let scissorH = pose.isAboveLip ? maxCardH : min(maxCardH, pose.clipHeight)
 
-                    CollectionCardView(item: item)
+                    CollectionCardView(item: spec.item)
                         .frame(width: colWidth, alignment: .top)
-                        .mask(alignment: .top) {
-                            Rectangle()
-                                .frame(height: pose.isAboveLip ? 2400 : max(0, pose.clipHeight))
-                        }
+                        .drawingGroup()
+                        .frame(width: colWidth, height: scissorH, alignment: .top)
+                        .clipped()
                         .scaleEffect(pose.scale, anchor: .topLeading)
-                        .blur(radius: pose.blur)
+                        .blur(radius: pose.blur > 0.08 ? pose.blur : 0)
                         .offset(x: pose.x, y: pose.y)
                         .zIndex(pose.zIndex)
                 }
 
                 if pocketAlpha > 0.01 {
                     SlantedCabinetFrontLipView(theme: theme, tierWidth: tierWidth)
+                        .padding(14)
+                        .drawingGroup()
+                        .padding(-14)
                         .offset(x: SlantedCabinetMetrics.horizontalPadding, y: pocketY + SlantedCabinetMetrics.lipTop)
-                        .blur(radius: pBlur)
                         .opacity(pocketAlpha)
                         .zIndex(14)
                 }
             }
             .zIndex(activeZ)
-
-            // 3. Animatable-interpolated mutually exclusive top headers (zero collision!)
-            if foldersHeaderAlpha > 0.005 {
-                ProgressiveBlurTopHeader {
-                    VStack(spacing: 8) {
-                        HStack(spacing: 10) {
-                            Text("folders")
-                                .font(.system(size: 18, weight: .bold, design: .rounded))
-                                .tracking(-0.3)
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 18)
-                                .frame(height: 40)
-                                .glassEffect(.regular, in: Capsule())
-
-                            Spacer()
-
-                            Image(systemName: "plus")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(.primary)
-                                .frame(width: 40, height: 40)
-                                .glassEffect(.regular, in: Circle())
-
-                            Image(systemName: "magnifyingglass")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundStyle(parentSearchVisible ? SwissEditorialPalette.persimmon : Color.primary)
-                                .frame(width: 40, height: 40)
-                                .glassEffect(.regular, in: Circle())
-                        }
-
-                        if parentSearchVisible {
-                            HStack(spacing: 8) {
-                                Image(systemName: "magnifyingglass")
-                                    .foregroundStyle(.secondary)
-                                Text(parentSearchText.isEmpty ? "筛选来源或自定义文件夹..." : parentSearchText)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(parentSearchText.isEmpty ? .tertiary : .primary)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .glassEffect(.regular, in: Capsule())
-                        }
-                    }
-                }
-                .opacity(foldersHeaderAlpha)
-                .zIndex(95)
-            }
-
-            if detailHeaderAlpha > 0.005 {
-                ProgressiveBlurTopHeader {
-                    HStack(spacing: 10) {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .glassEffect(.regular, in: Circle())
-
-                        HStack(spacing: 9) {
-                            Circle()
-                                .fill(theme.topColor)
-                                .frame(width: 9, height: 9)
-
-                            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(folderTitle)
-                                    .font(.system(size: 15, weight: .bold, design: .rounded))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Text("共\(folderItems.count)条")
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 38)
-                        .glassEffect(.regular, in: Capsule())
-
-                        Spacer(minLength: 4)
-
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .glassEffect(.regular, in: Circle())
-
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .frame(width: 40, height: 40)
-                            .glassEffect(.regular, in: Circle())
-                    }
-                }
-                .opacity(detailHeaderAlpha)
-                .zIndex(96)
-            }
         }
         .frame(width: containerSize.width, height: containerSize.height, alignment: .topLeading)
         .allowsHitTesting(false)
@@ -847,6 +713,9 @@ struct FolderUnfoldOverlayView: View {
 
     @State private var orderStore = FolderOrderStore.shared
     @State private var transitionProgress: CGFloat = 0
+    @State private var showBackdrop = false
+    @State private var showFoldersHeader = true
+    @State private var showDetailHeader = false
     @State private var isSettledOpen = false
     @State private var isClosing = false
     @State private var hasAppeared = false
@@ -900,17 +769,108 @@ struct FolderUnfoldOverlayView: View {
             }
     }
 
-    private func selectAnimatedItems(viewportHeight: CGFloat) -> [CollectedItem] {
+    private func tierRestLocalY(for idx: Int, entryID: String, containerMinY: CGFloat) -> CGFloat {
+        if let stackY = session.stackOriginGlobalY {
+            return (stackY + CGFloat(idx) * SlantedCabinetMetrics.tierStep) - containerMinY
+        }
+        if let mappedY = session.tierMinYs[entryID] {
+            return mappedY - containerMinY
+        }
+        return (session.originRect.minY + CGFloat(idx - effectiveActiveIndex) * SlantedCabinetMetrics.tierStep) - containerMinY
+    }
+
+    private func buildNeighborSnapshots(containerSize: CGSize, containerMinY: CGFloat) -> [NeighborTierSnapshot] {
+        var result: [NeighborTierSnapshot] = []
+        for (idx, entry) in effectiveEntries.enumerated() where idx != effectiveActiveIndex {
+            let restTop = tierRestLocalY(for: idx, entryID: entry.id, containerMinY: containerMinY)
+            guard restTop + SlantedCabinetMetrics.tierHeight >= -40 && restTop <= containerSize.height + 100 else {
+                continue
+            }
+            let rawItems = entry.items(from: allItems)
+            let sortedPreviews = Array(
+                rawItems.sorted { lhs, rhs in
+                    if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+                    return lhs.createdAt > rhs.createdAt
+                }.prefix(3)
+            )
+            result.append(
+                NeighborTierSnapshot(
+                    id: entry.id,
+                    index: idx,
+                    title: entry.displayTitle,
+                    theme: orderStore.theme(for: entry, fallbackIndex: idx),
+                    previewItems: sortedPreviews,
+                    totalCount: rawItems.count,
+                    restTop: restTop
+                )
+            )
+        }
+        return result
+    }
+
+    private func buildFlyingCardSpecs(
+        viewportHeight: CGFloat,
+        tierWidth: CGFloat,
+        colWidth: CGFloat,
+        fallbackTargets: [UUID: CGRect]
+    ) -> [FlyingCardSpec] {
+        let subset: [CollectedItem]
         if isClosing {
             let visible = folderItems.filter { item in
                 guard let rect = measuredCardFrames[item.id] else { return false }
                 return rect.maxY > -40 && rect.minY < viewportHeight + 60
             }
-            if !visible.isEmpty {
-                return Array(visible.prefix(10))
+            subset = visible.isEmpty ? Array(folderItems.prefix(8)) : Array(visible.prefix(8))
+        } else {
+            subset = Array(folderItems.prefix(8))
+        }
+
+        return subset.enumerated().map { idx, item in
+            let slot = SlantedCabinetMetrics.restSlot(
+                index: idx,
+                visibleCount: subset.count,
+                tierWidth: tierWidth,
+                colWidth: colWidth
+            )
+            let restX = SlantedCabinetMetrics.horizontalPadding + slot.xLocal
+            if let measured = measuredCardFrames[item.id] {
+                return FlyingCardSpec(
+                    item: item,
+                    idx: idx,
+                    restX: restX,
+                    restYLocal: slot.yLocal,
+                    restScale: slot.scale,
+                    p1x: measured.minX,
+                    p1y: measured.minY,
+                    targetH: measured.height,
+                    isMeasured: true
+                )
+            } else if let fallback = fallbackTargets[item.id] {
+                return FlyingCardSpec(
+                    item: item,
+                    idx: idx,
+                    restX: restX,
+                    restYLocal: slot.yLocal,
+                    restScale: slot.scale,
+                    p1x: fallback.minX,
+                    p1y: fallback.minY,
+                    targetH: fallback.height,
+                    isMeasured: false
+                )
+            } else {
+                return FlyingCardSpec(
+                    item: item,
+                    idx: idx,
+                    restX: restX,
+                    restYLocal: slot.yLocal,
+                    restScale: slot.scale,
+                    p1x: SlantedCabinetMetrics.horizontalPadding,
+                    p1y: 62,
+                    targetH: SlantedCabinetMetrics.estimatedCardHeight(for: item, colWidth: colWidth),
+                    isMeasured: false
+                )
             }
         }
-        return Array(folderItems.prefix(10))
     }
 
     var body: some View {
@@ -918,106 +878,130 @@ struct FolderUnfoldOverlayView: View {
             let containerFrame = geo.frame(in: .global)
             let horizontalMargin = SlantedCabinetMetrics.horizontalPadding
             let colSpacing = SlantedCabinetMetrics.cardSpacing
+            let tierWidth = max(geo.size.width - horizontalMargin * 2, 260)
             let colWidth = SlantedCabinetMetrics.masonryCardWidth(for: geo.size.width)
             let gridTopPad: CGFloat = isSearchVisible ? 112 : 62
             let layout = computeColumns(items: folderItems, colWidth: colWidth, spacing: colSpacing, topPad: gridTopPad, horizontalMargin: horizontalMargin)
             let fallbackTargets = buildTargetFrames(items: folderItems, colWidth: colWidth, spacing: colSpacing, topPad: gridTopPad, horizontalMargin: horizontalMargin)
-            let animatedSubset = selectAnimatedItems(viewportHeight: geo.size.height)
+
+            let activeRestTop = tierRestLocalY(
+                for: effectiveActiveIndex,
+                entryID: effectiveEntries[effectiveActiveIndex].id,
+                containerMinY: containerFrame.minY
+            )
+            let firstRestTop = effectiveEntries.isEmpty
+                ? activeRestTop
+                : tierRestLocalY(for: 0, entryID: effectiveEntries[0].id, containerMinY: containerFrame.minY)
+            let stackHeight = effectiveEntries.isEmpty
+                ? 0
+                : CGFloat(effectiveEntries.count - 1) * SlantedCabinetMetrics.tierStep + SlantedCabinetMetrics.tierHeight
+            let newFolderRestTop = firstRestTop + stackHeight + 18
 
             ZStack(alignment: .topLeading) {
+                // CoreAnimation-driven backdrop (outside Animatable for 0 CPU cost per frame)
+                LiquidHeaderBackdrop()
+                    .opacity(showBackdrop ? 1.0 : 0.0)
+                    .allowsHitTesting(false)
+                    .zIndex(0)
+
                 // Keep real ScrollView mounted behind transition canvas so exact measuredCardFrames are live from frame 0
-                ZStack(alignment: .topLeading) {
-                    LiquidHeaderBackdrop()
-
-                    ScrollView {
-                        if folderItems.isEmpty {
-                            emptyFolderState
-                                .padding(.top, gridTopPad + 48)
-                                .padding(.horizontal, 24)
-                        } else {
-                            HStack(alignment: .top, spacing: colSpacing) {
-                                VStack(spacing: colSpacing) {
-                                    ForEach(layout.left) { slot in
-                                        NavigationLink(value: slot.item.id) {
-                                            CollectionCardView(item: slot.item)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .contextMenu { cardContextMenu(for: slot.item) }
-                                        .onGeometryChange(for: CGRect.self) { proxy in
-                                            proxy.frame(in: .named("folderOverlaySpace"))
-                                        } action: { rect in
-                                            if rect.width > 10 && rect.height > 10 {
-                                                measuredCardFrames[slot.item.id] = rect
-                                            }
+                ScrollView {
+                    if folderItems.isEmpty {
+                        emptyFolderState
+                            .padding(.top, gridTopPad + 48)
+                            .padding(.horizontal, 24)
+                    } else {
+                        HStack(alignment: .top, spacing: colSpacing) {
+                            VStack(spacing: colSpacing) {
+                                ForEach(layout.left) { slot in
+                                    NavigationLink(value: slot.item.id) {
+                                        CollectionCardView(item: slot.item)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu { cardContextMenu(for: slot.item) }
+                                    .onGeometryChange(for: CGRect.self) { proxy in
+                                        proxy.frame(in: .named("folderOverlaySpace"))
+                                    } action: { rect in
+                                        if rect.width > 10 && rect.height > 10 {
+                                            measuredCardFrames[slot.item.id] = rect
                                         }
                                     }
                                 }
-                                .frame(width: colWidth)
-
-                                VStack(spacing: colSpacing) {
-                                    ForEach(layout.right) { slot in
-                                        NavigationLink(value: slot.item.id) {
-                                            CollectionCardView(item: slot.item)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .contextMenu { cardContextMenu(for: slot.item) }
-                                        .onGeometryChange(for: CGRect.self) { proxy in
-                                            proxy.frame(in: .named("folderOverlaySpace"))
-                                        } action: { rect in
-                                            if rect.width > 10 && rect.height > 10 {
-                                                measuredCardFrames[slot.item.id] = rect
-                                            }
-                                        }
-                                    }
-                                }
-                                .frame(width: colWidth)
                             }
-                            .padding(.horizontal, horizontalMargin)
-                            .padding(.top, gridTopPad)
-                            .padding(.bottom, 92)
+                            .frame(width: colWidth)
+
+                            VStack(spacing: colSpacing) {
+                                ForEach(layout.right) { slot in
+                                    NavigationLink(value: slot.item.id) {
+                                        CollectionCardView(item: slot.item)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .contextMenu { cardContextMenu(for: slot.item) }
+                                    .onGeometryChange(for: CGRect.self) { proxy in
+                                        proxy.frame(in: .named("folderOverlaySpace"))
+                                    } action: { rect in
+                                        if rect.width > 10 && rect.height > 10 {
+                                            measuredCardFrames[slot.item.id] = rect
+                                        }
+                                    }
+                                }
+                            }
+                            .frame(width: colWidth)
                         }
+                        .padding(.horizontal, horizontalMargin)
+                        .padding(.top, gridTopPad)
+                        .padding(.bottom, 92)
                     }
-                    .scrollClipDisabled()
-                    .scrollDismissesKeyboard(.interactively)
-                    .onScrollGeometryChange(for: CGFloat.self) { scrollGeo in
-                        scrollGeo.contentOffset.y + scrollGeo.contentInsets.top
-                    } action: { _, newOffset in
-                        scrollOffset = newOffset
-                    }
+                }
+                .scrollClipDisabled()
+                .scrollDismissesKeyboard(.interactively)
+                .onScrollGeometryChange(for: CGFloat.self) { scrollGeo in
+                    scrollGeo.contentOffset.y + scrollGeo.contentInsets.top
+                } action: { _, newOffset in
+                    scrollOffset = newOffset
                 }
                 .opacity(isSettledOpen && !isClosing ? 1.0 : 0.001)
                 .allowsHitTesting(isSettledOpen && !isClosing)
                 .zIndex(50)
 
                 if !(isSettledOpen && !isClosing) {
+                    let neighborSnapshots = buildNeighborSnapshots(containerSize: geo.size, containerMinY: containerFrame.minY)
+                    let cardSpecs = buildFlyingCardSpecs(
+                        viewportHeight: geo.size.height,
+                        tierWidth: tierWidth,
+                        colWidth: colWidth,
+                        fallbackTargets: fallbackTargets
+                    )
+
                     CabinetTransitionCanvas(
                         progress: transitionProgress,
-                        entries: effectiveEntries,
-                        allItems: allItems,
+                        neighbors: neighborSnapshots,
                         activeIndex: effectiveActiveIndex,
+                        activeRestTop: activeRestTop,
+                        newFolderRestTop: newFolderRestTop,
+                        totalEntriesCount: effectiveEntries.count,
                         theme: theme,
                         folderTitle: folderTitle,
-                        folderItems: folderItems,
-                        animatedItems: animatedSubset,
-                        measuredFrames: measuredCardFrames,
-                        fallbackTargets: fallbackTargets,
+                        totalFolderItemCount: folderItems.count,
+                        flyingCards: cardSpecs,
                         colWidth: colWidth,
+                        tierWidth: tierWidth,
                         containerSize: geo.size,
-                        containerMinY: containerFrame.minY,
-                        originRect: session.originRect,
-                        stackOriginGlobalY: session.stackOriginGlobalY,
-                        tierMinYs: session.tierMinYs,
-                        parentSearchVisible: session.isSearchVisible,
-                        parentSearchText: session.searchText,
-                        scrollSnapshot: isClosing ? closeScrollSnapshot : 0,
-                        orderStore: orderStore
+                        scrollSnapshot: isClosing ? closeScrollSnapshot : 0
                     )
                     .zIndex(60)
                 }
             }
             .coordinateSpace(name: "folderOverlaySpace")
             .overlay(alignment: .top) {
-                if isSettledOpen && !isClosing {
+                ZStack(alignment: .top) {
+                    // Sequential CoreAnimation fade: folders header exits BEFORE detail header enters (zero overlap, 0 Animatable cost)
+                    ProgressiveBlurTopHeader {
+                        foldersMirrorHeaderContent
+                    }
+                    .opacity(showFoldersHeader ? 1.0 : 0.0)
+                    .allowsHitTesting(false)
+
                     ProgressiveBlurTopHeader {
                         VStack(spacing: 8) {
                             alignedTopBar
@@ -1044,6 +1028,8 @@ struct FolderUnfoldOverlayView: View {
                             }
                         }
                     }
+                    .opacity(showDetailHeader ? 1.0 : 0.0)
+                    .allowsHitTesting(isSettledOpen && !isClosing)
                 }
             }
             .overlay(alignment: .bottomTrailing) {
@@ -1096,15 +1082,26 @@ struct FolderUnfoldOverlayView: View {
             isClosing = false
             isSettledOpen = false
             transitionProgress = 0
+            showBackdrop = false
+            showFoldersHeader = true
+            showDetailHeader = false
+
             DispatchQueue.main.async {
-                withAnimation(.spring(response: 0.50, dampingFraction: 0.88)) {
-                    transitionProgress = 1.0
+                withAnimation(.easeOut(duration: 0.24)) {
+                    showBackdrop = true
                 }
-            }
-            Task {
-                try? await Task.sleep(nanoseconds: 510_000_000)
-                if !isClosing {
-                    isSettledOpen = true
+                withAnimation(.easeOut(duration: 0.16)) {
+                    showFoldersHeader = false
+                }
+                withAnimation(.easeOut(duration: 0.24).delay(0.22)) {
+                    showDetailHeader = true
+                }
+                withAnimation(.spring(response: 0.78, dampingFraction: 0.88)) {
+                    transitionProgress = 1.0
+                } completion: {
+                    if !isClosing {
+                        isSettledOpen = true
+                    }
                 }
             }
         }
@@ -1140,6 +1137,50 @@ struct FolderUnfoldOverlayView: View {
             }
         } message: {
             Text("删除文件夹不会删除里面的收藏条目，它们会回到主页列表。")
+        }
+    }
+
+    private var foldersMirrorHeaderContent: some View {
+        VStack(spacing: 8) {
+            GlassEffectContainer(spacing: 12) {
+                HStack(spacing: 10) {
+                    Text("folders")
+                        .font(.system(size: 18, weight: .bold, design: .rounded))
+                        .tracking(-0.3)
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 18)
+                        .frame(height: 40)
+                        .glassEffect(.regular, in: Capsule())
+
+                    Spacer()
+
+                    Image(systemName: "plus")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 40, height: 40)
+                        .glassEffect(.regular, in: Circle())
+
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(session.isSearchVisible ? SwissEditorialPalette.persimmon : Color.primary)
+                        .frame(width: 40, height: 40)
+                        .glassEffect(.regular, in: Circle())
+                }
+            }
+
+            if session.isSearchVisible {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                    Text(session.searchText.isEmpty ? "筛选来源或自定义文件夹..." : session.searchText)
+                        .font(.system(size: 14))
+                        .foregroundStyle(session.searchText.isEmpty ? .tertiary : .primary)
+                    Spacer()
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .glassEffect(.regular, in: Capsule())
+            }
         }
     }
 
@@ -1297,14 +1338,21 @@ struct FolderUnfoldOverlayView: View {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
         DispatchQueue.main.async {
-            withAnimation(.spring(response: 0.50, dampingFraction: 0.88)) {
+            withAnimation(.easeOut(duration: 0.16)) {
+                showDetailHeader = false
+            }
+            withAnimation(.easeOut(duration: 0.22).delay(0.32)) {
+                showFoldersHeader = true
+            }
+            withAnimation(.easeIn(duration: 0.22).delay(0.42)) {
+                showBackdrop = false
+            }
+            withAnimation(.spring(response: 0.74, dampingFraction: 0.90)) {
                 transitionProgress = 0.0
                 dragDismissX = 0
+            } completion: {
+                onClose()
             }
-        }
-        Task {
-            try? await Task.sleep(nanoseconds: 510_000_000)
-            onClose()
         }
     }
 

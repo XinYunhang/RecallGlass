@@ -1106,8 +1106,13 @@ struct SlantedCabinetFolderTierView: View {
     let theme: BauhausPocketTheme
     let items: [CollectedItem]
     let tierWidth: CGFloat
+    var totalCountOverride: Int? = nil
+    var preSortedPreviews: [CollectedItem]? = nil
 
     private var previewItems: [CollectedItem] {
+        if let preSortedPreviews {
+            return preSortedPreviews
+        }
         let sorted = items.sorted { lhs, rhs in
             if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
             return lhs.createdAt > rhs.createdAt
@@ -1117,12 +1122,13 @@ struct SlantedCabinetFolderTierView: View {
 
     var body: some View {
         let colWidth = SlantedCabinetMetrics.masonryCardWidth(for: tierWidth + SlantedCabinetMetrics.horizontalPadding * 2)
+        let displayedCount = totalCountOverride ?? items.count
 
         ZStack(alignment: .topLeading) {
             SlantedCabinetBackplateView(
                 tabPos: index % 5,
                 title: title,
-                itemCount: items.count,
+                itemCount: displayedCount,
                 theme: theme,
                 tierWidth: tierWidth
             )
