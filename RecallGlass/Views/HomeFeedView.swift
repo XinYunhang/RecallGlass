@@ -38,8 +38,7 @@ struct HomeFeedView: View {
     @State private var bannerMessage: String?
 
     @Namespace private var cardZoomNamespace
-    @State private var openedFolder: OpenedFolderSession?
-    @State private var isFolderStageReady = false
+    @Namespace private var folderZoomNamespace
     @State private var showNewFolderSheet = false
     @State private var pendingMoveItemForNewFolder: CollectedItem?
 
@@ -72,10 +71,7 @@ struct HomeFeedView: View {
                     Tab("文件夹", systemImage: "folder", value: AppTab.folders) {
                         ZStack {
                             LiquidHeaderBackdrop()
-                            FoldersTabView(isOverlayActive: isFolderStageReady) { session in
-                                isFolderStageReady = false
-                                openedFolder = session
-                            }
+                            FoldersTabView(folderZoomNamespace: folderZoomNamespace)
                         }
                         .opacity(selectedTab == .folders ? 1.0 : 0.92)
                         .scaleEffect(selectedTab == .folders ? 1.0 : 0.985)
@@ -96,37 +92,33 @@ struct HomeFeedView: View {
                         lastContentTab = newValue
                     }
                 }
-
-                if let session = openedFolder {
-                    FolderUnfoldOverlayView(
-                        session: session,
-                        cardZoomNamespace: cardZoomNamespace,
-                        onStageReady: {
-                            isFolderStageReady = true
-                        },
-                        onClose: {
-                            isFolderStageReady = false
-                            openedFolder = nil
-                        },
-                        onSelectTag: { selectedTag in
-                            isFolderStageReady = false
-                            openedFolder = nil
-                            withAnimation(.spring(response: 0.3)) {
-                                selectedTab = .feed
-                                activeFilter = .tag(selectedTag)
-                            }
-                        }
-                    )
-                    .zIndex(200)
-                }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: FolderDetailRoute.self) { route in
+                FolderDetailView(
+                    route: route,
+                    cardZoomNamespace: cardZoomNamespace
+                )
+                .navigationTransition(.zoom(sourceID: route.zoomSourceID, in: folderZoomNamespace))
+            }
+            .navigationDestination(for: FolderRouteTarget.self) { target in
+                let fallbackTitle: String = {
+                    switch target {
+                    case .uncategorized: return "未分类"
+                    case .starred: return "星标"
+                    case .source(let p): return p.displayName
+                    case .custom(let id): return folders.first(where: { $0.id == id })?.name ?? "文件夹"
+                    }
+                }()
+                FolderDetailView(
+                    route: FolderDetailRoute(target: target, fallbackTitle: fallbackTitle, zoomSourceID: ""),
+                    cardZoomNamespace: cardZoomNamespace
+                )
+            }
             .navigationDestination(for: ItemDetailRoute.self) { route in
                 if let item = allItems.first(where: { $0.id == route.itemID }) {
                     ItemDetailView(item: item) { selectedTag in
                         navigationPath = NavigationPath()
-                        isFolderStageReady = false
-                        openedFolder = nil
                         withAnimation(.spring(response: 0.3)) {
                             selectedTab = .feed
                             activeFilter = .tag(selectedTag)
@@ -139,8 +131,6 @@ struct HomeFeedView: View {
                 if let item = allItems.first(where: { $0.id == itemID }) {
                     ItemDetailView(item: item) { selectedTag in
                         navigationPath = NavigationPath()
-                        isFolderStageReady = false
-                        openedFolder = nil
                         withAnimation(.spring(response: 0.3)) {
                             selectedTab = .feed
                             activeFilter = .tag(selectedTag)
@@ -155,14 +145,7 @@ struct HomeFeedView: View {
             }
             .sheet(isPresented: $showDrawer) {
                 CollectionsDrawerView(activeFilter: $activeFilter, allItems: allItems) { folderID in
-                    if let folder = folders.first(where: { $0.id == folderID }) {
-                        let idx = folders.firstIndex(where: { $0.id == folderID }) ?? 0
-                        openedFolder = OpenedFolderSession(
-                            entry: .custom(folder),
-                            themeIndex: idx,
-                            originRect: CGRect(x: 16, y: 180, width: 340, height: 132)
-                        )
-                    }
+                    navigationPath.append(FolderRouteTarget.custom(folderID))
                 }
             }
             .sheet(isPresented: $showNewFolderSheet) {
@@ -183,7 +166,7 @@ struct HomeFeedView: View {
                         showBanner("已创建「\(name)」并移入收藏")
                         pendingMoveItemForNewFolder = nil
                     } else {
-                        showBanner("已新建收藏夹「\(name)」")
+                        showBanner("已新建文件夹「\(name)」")
                     }
                     try? modelContext.save()
                 }
