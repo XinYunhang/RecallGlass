@@ -20,6 +20,7 @@ struct ItemDetailView: View {
     @State private var feedbackMessage: String?
     @State private var successTick = 0
     @State private var errorTick = 0
+    @State private var pendingDeleteOnDisappear = false
 
     private var displayAssets: [MediaAsset] {
         if !item.mediaItems.isEmpty { return item.mediaItems }
@@ -82,6 +83,9 @@ struct ItemDetailView: View {
             Button("好的", role: .cancel) { feedbackMessage = nil }
         } message: {
             Text(feedbackMessage ?? "")
+        }
+        .onDisappear {
+            performPendingDeleteIfNeeded()
         }
     }
 
@@ -164,8 +168,14 @@ struct ItemDetailView: View {
     }
 
     private func deleteItem() {
-        let itemID = item.id
+        pendingDeleteOnDisappear = true
         dismiss()
+    }
+
+    private func performPendingDeleteIfNeeded() {
+        guard pendingDeleteOnDisappear else { return }
+        pendingDeleteOnDisappear = false
+        let itemID = item.id
         MediaStorageManager.shared.deleteMedia(for: itemID)
         modelContext.delete(item)
         try? modelContext.save()

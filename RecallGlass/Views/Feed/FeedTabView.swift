@@ -83,11 +83,11 @@ struct FeedTabView: View {
     private func feedCardLink(for item: CollectedItem) -> some View {
         NavigationLink(value: item.id) {
             FeedCardView(item: item)
+                .matchedTransitionSource(id: item.id, in: feedZoomNamespace) { source in
+                    source.clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous))
+                }
         }
         .buttonStyle(.plain)
-        .matchedTransitionSource(id: item.id, in: feedZoomNamespace) { source in
-            source.clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous))
-        }
         .contextMenu {
             cardContextMenu(for: item)
         }

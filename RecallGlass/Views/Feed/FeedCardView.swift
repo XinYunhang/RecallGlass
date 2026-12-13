@@ -65,6 +65,7 @@ struct FeedCardView: View {
                     contentMode: .fill,
                     maxPixelSize: 640
                 )
+                .allowsHitTesting(false)
             }
             .clipped()
             .overlay(alignment: .topLeading) {

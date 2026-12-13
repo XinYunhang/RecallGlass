@@ -49,13 +49,13 @@ struct SourcesTabView: View {
                                 let platformItems = grouped[platform] ?? []
                                 NavigationLink(value: platform) {
                                     SourceBentoCard(platform: platform, items: platformItems)
+                                        .matchedTransitionSource(id: platform, in: sourceCardZoomNamespace) { source in
+                                            source.clipShape(
+                                                RoundedRectangle(cornerRadius: AppMetrics.bentoOuterRadius, style: .continuous)
+                                            )
+                                        }
                                 }
                                 .buttonStyle(.plain)
-                                .matchedTransitionSource(id: platform, in: sourceCardZoomNamespace) { source in
-                                    source.clipShape(
-                                        RoundedRectangle(cornerRadius: AppMetrics.bentoOuterRadius, style: .continuous)
-                                    )
-                                }
                             }
                         }
                         .padding(.horizontal, 14)

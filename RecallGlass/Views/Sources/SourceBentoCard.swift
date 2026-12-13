@@ -86,6 +86,7 @@ struct SourceBentoCard: View {
                         contentMode: .fill,
                         maxPixelSize: maxPixelSize
                     )
+                    .allowsHitTesting(false)
                 } else {
                     textFallbackTile(for: item)
                 }
