@@ -1161,3 +1161,283 @@ struct SlantedCabinetFolderTierView: View {
         .contentShape(Rectangle())
     }
 }
+
+// MARK: - v2.6.0 Clean Bento Collage Collection Cards & Smart Pills
+
+enum BentoGridMetrics {
+    static let horizontalPadding: CGFloat = 16
+    static let gridSpacing: CGFloat = 12
+    static let cardCornerRadius: CGFloat = 20
+    static let cardPadding: CGFloat = 10
+    static let collageSpacing: CGFloat = 5
+    static let largeSlotCornerRadius: CGFloat = 12
+    static let smallSlotCornerRadius: CGFloat = 10
+    static let footerTopSpacing: CGFloat = 10
+    static let footerHeight: CGFloat = 22
+    static let bottomPadding: CGFloat = 12
+
+    static func cardWidth(for screenWidth: CGFloat) -> CGFloat {
+        let usable = max(screenWidth - horizontalPadding * 2, 260)
+        return floor((usable - gridSpacing) * 0.5)
+    }
+
+    static func collageHeight(for cardWidth: CGFloat) -> CGFloat {
+        let innerW = max(cardWidth - cardPadding * 2, 100)
+        return round(innerW * 0.94)
+    }
+
+    static func cardHeight(for cardWidth: CGFloat) -> CGFloat {
+        cardPadding + collageHeight(for: cardWidth) + footerTopSpacing + footerHeight + bottomPadding
+    }
+
+    /// Exact local slot frames inside `BentoCollectionCardView` for 1, 2, or 3+ items.
+    /// Shared identically by both the resting card UI and the 120fps CoreAnimation unfold stage!
+    static func collageSlotRects(count: Int, cardWidth: CGFloat) -> [(rect: CGRect, cornerRadius: CGFloat)] {
+        let pad = cardPadding
+        let innerW = max(cardWidth - pad * 2, 100)
+        let innerH = collageHeight(for: cardWidth)
+        let gap = collageSpacing
+
+        if count <= 0 {
+            return []
+        }
+        if count == 1 {
+            return [(CGRect(x: pad, y: pad, width: innerW, height: innerH), largeSlotCornerRadius)]
+        }
+        if count == 2 {
+            let halfW = floor((innerW - gap) * 0.5)
+            let rightW = innerW - gap - halfW
+            return [
+                (CGRect(x: pad, y: pad, width: halfW, height: innerH), largeSlotCornerRadius),
+                (CGRect(x: pad + halfW + gap, y: pad, width: rightW, height: innerH), largeSlotCornerRadius)
+            ]
+        }
+        // Classic 3-photo Bento collage: 1 tall left hero (~56%) + 2 stacked right squares (~44%)
+        let leftW = floor((innerW - gap) * 0.56)
+        let rightW = innerW - gap - leftW
+        let topH = floor((innerH - gap) * 0.5)
+        let bottomH = innerH - gap - topH
+        return [
+            (CGRect(x: pad, y: pad, width: leftW, height: innerH), largeSlotCornerRadius),
+            (CGRect(x: pad + leftW + gap, y: pad, width: rightW, height: topH), smallSlotCornerRadius),
+            (CGRect(x: pad + leftW + gap, y: pad + topH + gap, width: rightW, height: bottomH), smallSlotCornerRadius)
+        ]
+    }
+}
+
+struct BentoSmartPillView: View {
+    let iconName: String
+    let title: String
+    let count: Int
+    var isDropTargeted: Bool = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: iconName)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.primary.opacity(0.86))
+                .frame(width: 20)
+
+            Text(title)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            Spacer(minLength: 4)
+
+            Text("\(count)")
+                .font(.system(size: 15, weight: .regular))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 48)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(SwissEditorialPalette.cardSurface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    isDropTargeted ? SwissEditorialPalette.persimmon : SwissEditorialPalette.hairline,
+                    lineWidth: isDropTargeted ? 1.6 : 0.6
+                )
+        )
+        .shadow(color: .black.opacity(0.038), radius: 8, x: 0, y: 3)
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+struct BentoCollageThumbnailView: View {
+    let item: CollectedItem
+    let size: CGSize
+    let cornerRadius: CGFloat
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var localCover: String? {
+        item.coverLocalPath ?? item.mediaItems.first?.localImagePath
+    }
+
+    private var remoteCover: String? {
+        item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL
+    }
+
+    private var hasVisualCover: Bool {
+        localCover != nil || remoteCover != nil
+    }
+
+    var body: some View {
+        Group {
+            if hasVisualCover {
+                CachedLocalImage(
+                    localPath: localCover,
+                    remoteURL: remoteCover,
+                    contentMode: .fill,
+                    maxPixelSize: 420
+                )
+                .frame(width: size.width, height: size.height)
+                .clipped()
+            } else {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.platform.displayName)
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(item.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? item.displayExcerpt : item.title)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(.primary.opacity(0.88))
+                        .lineLimit(size.height > 90 ? 5 : 3)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .padding(8)
+                .frame(width: size.width, height: size.height, alignment: .topLeading)
+                .background(colorScheme == .dark ? Color.white.opacity(0.07) : Color(bauhausHex: 0xF3F3F0))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.055), lineWidth: 0.5)
+        )
+    }
+}
+
+struct BentoCollectionCardView: View {
+    let title: String
+    let items: [CollectedItem]
+    let cardWidth: CGFloat
+    var totalCountOverride: Int? = nil
+    var preSortedPreviews: [CollectedItem]? = nil
+    var isDropTargeted: Bool = false
+    var hideCollageThumbnails: Bool = false
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var previewItems: [CollectedItem] {
+        if let preSortedPreviews {
+            return Array(preSortedPreviews.prefix(3))
+        }
+        let sorted = items.sorted { lhs, rhs in
+            if lhs.isPinned != rhs.isPinned { return lhs.isPinned && !rhs.isPinned }
+            return lhs.createdAt > rhs.createdAt
+        }
+        return Array(sorted.prefix(3))
+    }
+
+    var body: some View {
+        let previews = previewItems
+        let displayedCount = totalCountOverride ?? items.count
+        let collageH = BentoGridMetrics.collageHeight(for: cardWidth)
+        let totalH = BentoGridMetrics.cardHeight(for: cardWidth)
+        let slots = BentoGridMetrics.collageSlotRects(count: previews.count, cardWidth: cardWidth)
+
+        ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: BentoGridMetrics.cardCornerRadius, style: .continuous)
+                .fill(SwissEditorialPalette.cardSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: BentoGridMetrics.cardCornerRadius, style: .continuous)
+                        .strokeBorder(
+                            isDropTargeted ? SwissEditorialPalette.persimmon : SwissEditorialPalette.hairline,
+                            lineWidth: isDropTargeted ? 1.8 : 0.6
+                        )
+                )
+                .shadow(color: .black.opacity(0.045), radius: 10, x: 0, y: 4)
+
+            if !hideCollageThumbnails {
+                if previews.isEmpty {
+                    RoundedRectangle(cornerRadius: BentoGridMetrics.largeSlotCornerRadius, style: .continuous)
+                        .fill(colorScheme == .dark ? Color.white.opacity(0.055) : Color(bauhausHex: 0xF3F3F0))
+                        .overlay {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.system(size: 24, weight: .light))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(width: max(cardWidth - BentoGridMetrics.cardPadding * 2, 100), height: collageH)
+                        .offset(x: BentoGridMetrics.cardPadding, y: BentoGridMetrics.cardPadding)
+                } else {
+                    ForEach(Array(zip(previews.indices, previews)), id: \.1.id) { idx, item in
+                        if idx < slots.count {
+                            let slot = slots[idx]
+                            BentoCollageThumbnailView(
+                                item: item,
+                                size: slot.rect.size,
+                                cornerRadius: slot.cornerRadius
+                            )
+                            .offset(x: slot.rect.minX, y: slot.rect.minY)
+                        }
+                    }
+                }
+            }
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(title)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                Spacer(minLength: 4)
+
+                Text("\(displayedCount)")
+                    .font(.system(size: 15, weight: .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, BentoGridMetrics.cardPadding + 4)
+            .frame(width: cardWidth, height: BentoGridMetrics.footerHeight, alignment: .center)
+            .offset(y: BentoGridMetrics.cardPadding + collageH + BentoGridMetrics.footerTopSpacing)
+        }
+        .frame(width: cardWidth, height: totalH, alignment: .topLeading)
+        .contentShape(RoundedRectangle(cornerRadius: BentoGridMetrics.cardCornerRadius, style: .continuous))
+    }
+}
+
+struct BentoNewFolderCardView: View {
+    let cardWidth: CGFloat
+
+    var body: some View {
+        let totalH = BentoGridMetrics.cardHeight(for: cardWidth)
+
+        ZStack {
+            RoundedRectangle(cornerRadius: BentoGridMetrics.cardCornerRadius, style: .continuous)
+                .fill(SwissEditorialPalette.cardSurface.opacity(0.72))
+            RoundedRectangle(cornerRadius: BentoGridMetrics.cardCornerRadius, style: .continuous)
+                .strokeBorder(
+                    Color.primary.opacity(0.16),
+                    style: StrokeStyle(lineWidth: 1.2, dash: [6, 5])
+                )
+
+            VStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text("新建收藏夹")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: cardWidth, height: totalH)
+        .contentShape(RoundedRectangle(cornerRadius: BentoGridMetrics.cardCornerRadius, style: .continuous))
+    }
+}
