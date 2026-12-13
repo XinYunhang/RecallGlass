@@ -9,12 +9,16 @@ struct CollectionCardView: View {
                 Color.clear
                     .aspectRatio(item.coverAspectRatio, contentMode: .fit)
                     .overlay {
-                        CachedLocalImage(
-                            localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
-                            remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
-                            contentMode: .fill,
-                            maxPixelSize: 480
-                        )
+                        GeometryReader { imgGeo in
+                            CachedLocalImage(
+                                localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
+                                remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
+                                contentMode: .fill,
+                                maxPixelSize: 480
+                            )
+                            .frame(width: imgGeo.size.width, height: imgGeo.size.height)
+                            .clipped()
+                        }
                     }
                     .clipped()
             }

@@ -1128,23 +1128,24 @@ struct SlantedCabinetFolderTierView: View {
             )
             .zIndex(1)
 
-            ForEach(Array(previewItems.enumerated()), id: \.element.id) { slotIdx, item in
-                let slot = SlantedCabinetMetrics.restSlot(
-                    index: slotIdx,
-                    visibleCount: previewItems.count,
-                    tierWidth: tierWidth,
-                    colWidth: colWidth
-                )
-                let maskH = max(12, (SlantedCabinetMetrics.pocketBottom - slot.yLocal) / slot.scale)
-                CollectionCardView(item: item)
-                    .frame(width: colWidth)
-                    .mask(alignment: .top) {
-                        Rectangle().frame(height: maskH)
-                    }
-                    .scaleEffect(slot.scale, anchor: .topLeading)
-                    .offset(x: slot.xLocal, y: slot.yLocal)
-                    .zIndex(Double(2 + (previewItems.count - slotIdx)))
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(previewItems.enumerated()), id: \.element.id) { slotIdx, item in
+                    let slot = SlantedCabinetMetrics.restSlot(
+                        index: slotIdx,
+                        visibleCount: previewItems.count,
+                        tierWidth: tierWidth,
+                        colWidth: colWidth
+                    )
+                    CollectionCardView(item: item)
+                        .frame(width: colWidth, alignment: .top)
+                        .scaleEffect(slot.scale, anchor: .topLeading)
+                        .offset(x: slot.xLocal, y: slot.yLocal)
+                        .zIndex(Double(2 + (previewItems.count - slotIdx)))
+                }
             }
+            .frame(width: tierWidth, height: SlantedCabinetMetrics.pocketBottom, alignment: .topLeading)
+            .clipped()
+            .zIndex(2)
 
             SlantedCabinetFrontLipView(theme: theme, tierWidth: tierWidth)
                 .offset(y: SlantedCabinetMetrics.lipTop)

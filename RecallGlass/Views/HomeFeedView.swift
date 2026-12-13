@@ -59,7 +59,7 @@ struct HomeFeedView: View {
                     Tab("文件夹", systemImage: "folder", value: AppTab.folders) {
                         ZStack {
                             LiquidHeaderBackdrop()
-                            FoldersTabView { session in
+                            FoldersTabView(isOverlayActive: openedFolder != nil) { session in
                                 openedFolder = session
                             }
                         }
