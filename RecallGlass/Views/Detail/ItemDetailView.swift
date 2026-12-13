@@ -1,0 +1,171 @@
+import SwiftUI
+import SwiftData
+
+struct ItemDetailView: View {
+    let item: CollectedItem
+
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    @State private var currentMediaIndex = 0
+    @State private var lightboxStartIndex: Int?
+    @State private var isBusy = false
+    @State private var feedbackTitle = ""
+    @State private var feedbackMessage: String?
+    @State private var successTick = 0
+    @State private var errorTick = 0
+
+    private var displayAssets: [MediaAsset] {
+        if !item.mediaItems.isEmpty { return item.mediaItems }
+        guard (item.coverLocalPath?.isEmpty == false) || (item.coverRemoteURL?.isEmpty == false) else {
+            return []
+        }
+        return [
+            MediaAsset(
+                kind: .staticImage,
+                remoteImageURL: item.coverRemoteURL,
+                localImagePath: item.coverLocalPath,
+                width: Int(max(item.coverWidth, 1)),
+                height: Int(max(item.coverHeight, 1))
+            )
+        ]
+    }
+
+    private var openableURL: URL? {
+        let raw = item.canonicalURL.isEmpty ? item.sourceURL : item.canonicalURL
+        return URL(string: raw)
+    }
+
+    var body: some View {
+        let assets = displayAssets
+
+        ScrollView {
+            VStack(spacing: 14) {
+                if !assets.isEmpty {
+                    DetailMediaCarousel(
+                        assets: assets,
+                        currentIndex: $currentMediaIndex,
+                        onSaveAsset: { saveMedia($0) },
+                        onOpenLightbox: { idx in lightboxStartIndex = idx }
+                    )
+                }
+
+                DetailMetadataCard(
+                    item: item,
+                    openableURL: openableURL,
+                    onOpenOriginal: { openURL($0) }
+                )
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 8)
+            .padding(.bottom, 28)
+        }
+        .background(DotGridBackground())
+        .toolbar(.hidden, for: .tabBar)
+        .navigationTitle(item.platform.displayName)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { detailToolbar(assets: assets) }
+        .fullScreenCover(isPresented: Binding(
+            get: { lightboxStartIndex != nil },
+            set: { if !$0 { lightboxStartIndex = nil } }
+        )) {
+            MediaLightboxView(assets: assets, initialIndex: lightboxStartIndex ?? currentMediaIndex)
+        }
+        .sensoryFeedback(.success, trigger: successTick)
+        .sensoryFeedback(.error, trigger: errorTick)
+        .alert(feedbackTitle, isPresented: Binding(
+            get: { feedbackMessage != nil },
+            set: { if !$0 { feedbackMessage = nil } }
+        )) {
+            Button("好的", role: .cancel) { feedbackMessage = nil }
+        } message: {
+            Text(feedbackMessage ?? "")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private func detailToolbar(assets: [MediaAsset]) -> some ToolbarContent {
+        if let url = openableURL {
+            ToolbarItem(placement: .topBarTrailing) {
+                ShareLink(item: url) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+            }
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                if assets.indices.contains(currentMediaIndex) {
+                    Button {
+                        saveMedia(assets[currentMediaIndex])
+                    } label: {
+                        Label("保存当前媒体到相册", systemImage: "arrow.down.to.line")
+                    }
+                    .disabled(isBusy)
+                }
+
+                if let url = openableURL {
+                    Button { openURL(url) } label: {
+                        Label("在浏览器中打开", systemImage: "safari")
+                    }
+                }
+
+                Button { refreshItem() } label: {
+                    Label("重新抓取媒体", systemImage: "arrow.clockwise")
+                }
+                .disabled(isBusy)
+
+                Divider()
+
+                Button(role: .destructive) { deleteItem() } label: {
+                    Label("删除本条收藏", systemImage: "trash")
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+            }
+        }
+    }
+
+    private func saveMedia(_ asset: MediaAsset) {
+        guard !isBusy else { return }
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            do {
+                let message = try await LivePhotoSaver.save(asset: asset)
+                successTick += 1
+                feedbackTitle = "已保存"
+                feedbackMessage = message
+            } catch {
+                errorTick += 1
+                feedbackTitle = "保存失败"
+                feedbackMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func refreshItem() {
+        guard !isBusy else { return }
+        isBusy = true
+        Task {
+            defer { isBusy = false }
+            do {
+                try await ContentImportManager.shared.refreshMedia(for: item, modelContext: modelContext)
+                successTick += 1
+                feedbackTitle = "刷新完成"
+                feedbackMessage = "已重新抓取最新媒体与元数据"
+            } catch {
+                errorTick += 1
+                feedbackTitle = "刷新失败"
+                feedbackMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func deleteItem() {
+        MediaStorageManager.shared.deleteMedia(for: item.id)
+        modelContext.delete(item)
+        try? modelContext.save()
+        dismiss()
+    }
+}

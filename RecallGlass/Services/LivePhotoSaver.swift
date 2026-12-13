@@ -23,6 +23,55 @@ enum PhotoSaveError: LocalizedError {
 }
 
 enum LivePhotoSaver {
+    static func save(asset: MediaAsset) async throws -> String {
+        let localImage = AppGroupConfig.resolveMediaURL(relativePath: asset.localImagePath)
+        let localVideo = AppGroupConfig.resolveMediaURL(relativePath: asset.localVideoPath)
+
+        switch asset.kind {
+        case .livePhoto:
+            let imageURL = try await resolveOrDownload(localURL: localImage, remoteString: asset.remoteImageURL, ext: "jpg")
+            if let videoURL = try? await resolveOrDownload(localURL: localVideo, remoteString: asset.remoteVideoURL, ext: "mp4") {
+                defer { cleanupTemp(videoURL, keepIfEquals: localVideo) }
+                defer { cleanupTemp(imageURL, keepIfEquals: localImage) }
+                try await saveAsNativeLivePhoto(stillImageURL: imageURL, motionVideoURL: videoURL)
+                return "已保存实况照片到系统相册"
+            } else {
+                defer { cleanupTemp(imageURL, keepIfEquals: localImage) }
+                try await saveStaticImage(url: imageURL)
+                return "已保存图片到系统相册"
+            }
+
+        case .video:
+            let videoURL = try await resolveOrDownload(localURL: localVideo, remoteString: asset.remoteVideoURL, ext: "mp4")
+            defer { cleanupTemp(videoURL, keepIfEquals: localVideo) }
+            try await saveVideo(url: videoURL)
+            return "已保存视频到系统相册"
+
+        case .staticImage:
+            let imageURL = try await resolveOrDownload(localURL: localImage, remoteString: asset.remoteImageURL, ext: "jpg")
+            defer { cleanupTemp(imageURL, keepIfEquals: localImage) }
+            try await saveStaticImage(url: imageURL)
+            return "已保存图片到系统相册"
+        }
+    }
+
+    private static func resolveOrDownload(localURL: URL?, remoteString: String?, ext: String) async throws -> URL {
+        if let localURL { return localURL }
+        guard let remoteString, let remoteURL = URL(string: remoteString) else {
+            throw PhotoSaveError.missingMedia
+        }
+        let (data, _) = try await URLSession.shared.data(from: remoteURL)
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("recall_save_\(UUID().uuidString).\(ext)")
+        try data.write(to: tempURL, options: .atomic)
+        return tempURL
+    }
+
+    private static func cleanupTemp(_ url: URL, keepIfEquals localURL: URL?) {
+        guard url != localURL else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     static func ensurePhotoPermission() async -> Bool {
         let current = PHPhotoLibrary.authorizationStatus(for: .addOnly)
         if current == .authorized || current == .limited {
