@@ -2,6 +2,11 @@ import SwiftUI
 import SwiftData
 import UIKit
 
+struct ItemDetailRoute: Hashable {
+    let itemID: UUID
+    let zoomSourceID: String
+}
+
 struct HomeFeedView: View {
     enum AppTab: Hashable {
         case feed
@@ -32,7 +37,9 @@ struct HomeFeedView: View {
     @State private var navigationPath = NavigationPath()
     @State private var bannerMessage: String?
 
+    @Namespace private var cardZoomNamespace
     @State private var openedFolder: OpenedFolderSession?
+    @State private var isFolderStageReady = false
     @State private var showNewFolderSheet = false
     @State private var pendingMoveItemForNewFolder: CollectedItem?
 
@@ -47,6 +54,9 @@ struct HomeFeedView: View {
                             LiquidHeaderBackdrop()
                             feedTabContent
                         }
+                        .opacity(selectedTab == .feed ? 1.0 : 0.92)
+                        .scaleEffect(selectedTab == .feed ? 1.0 : 0.985)
+                        .animation(.smooth(duration: 0.24), value: selectedTab)
                     }
 
                     Tab("分享导入", systemImage: "arrow.up.arrow.down", value: AppTab.transfer) {
@@ -54,15 +64,22 @@ struct HomeFeedView: View {
                             LiquidHeaderBackdrop()
                             LANTransferView(embeddedInTab: true)
                         }
+                        .opacity(selectedTab == .transfer ? 1.0 : 0.92)
+                        .scaleEffect(selectedTab == .transfer ? 1.0 : 0.985)
+                        .animation(.smooth(duration: 0.24), value: selectedTab)
                     }
 
                     Tab("文件夹", systemImage: "folder", value: AppTab.folders) {
                         ZStack {
                             LiquidHeaderBackdrop()
-                            FoldersTabView(isOverlayActive: openedFolder != nil) { session in
+                            FoldersTabView(isOverlayActive: isFolderStageReady) { session in
+                                isFolderStageReady = false
                                 openedFolder = session
                             }
                         }
+                        .opacity(selectedTab == .folders ? 1.0 : 0.92)
+                        .scaleEffect(selectedTab == .folders ? 1.0 : 0.985)
+                        .animation(.smooth(duration: 0.24), value: selectedTab)
                     }
 
                     Tab("添加", systemImage: "plus", value: AppTab.add, role: .search) {
@@ -83,8 +100,16 @@ struct HomeFeedView: View {
                 if let session = openedFolder {
                     FolderUnfoldOverlayView(
                         session: session,
-                        onClose: { openedFolder = nil },
+                        cardZoomNamespace: cardZoomNamespace,
+                        onStageReady: {
+                            isFolderStageReady = true
+                        },
+                        onClose: {
+                            isFolderStageReady = false
+                            openedFolder = nil
+                        },
                         onSelectTag: { selectedTag in
+                            isFolderStageReady = false
                             openedFolder = nil
                             withAnimation(.spring(response: 0.3)) {
                                 selectedTab = .feed
@@ -96,10 +121,25 @@ struct HomeFeedView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: ItemDetailRoute.self) { route in
+                if let item = allItems.first(where: { $0.id == route.itemID }) {
+                    ItemDetailView(item: item) { selectedTag in
+                        navigationPath = NavigationPath()
+                        isFolderStageReady = false
+                        openedFolder = nil
+                        withAnimation(.spring(response: 0.3)) {
+                            selectedTab = .feed
+                            activeFilter = .tag(selectedTag)
+                        }
+                    }
+                    .navigationTransition(.zoom(sourceID: route.zoomSourceID, in: cardZoomNamespace))
+                }
+            }
             .navigationDestination(for: UUID.self) { itemID in
                 if let item = allItems.first(where: { $0.id == itemID }) {
                     ItemDetailView(item: item) { selectedTag in
                         navigationPath = NavigationPath()
+                        isFolderStageReady = false
                         openedFolder = nil
                         withAnimation(.spring(response: 0.3)) {
                             selectedTab = .feed
@@ -222,10 +262,14 @@ struct HomeFeedView: View {
                         let imageH = cardWidth / item.coverAspectRatio
                         return imageH + 78
                     }) { item in
-                        NavigationLink(value: item.id) {
+                        let zoomKey = "feed-\(item.id.uuidString)"
+                        NavigationLink(value: ItemDetailRoute(itemID: item.id, zoomSourceID: zoomKey)) {
                             CollectionCardView(item: item)
                         }
                         .buttonStyle(.plain)
+                        .matchedTransitionSource(id: zoomKey, in: cardZoomNamespace) { source in
+                            source.clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
                         .draggable(item.id.uuidString)
                         .contextMenu {
                             Button {

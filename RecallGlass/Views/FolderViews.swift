@@ -2,6 +2,7 @@ import SwiftUI
 import SwiftData
 import Observation
 import UIKit
+import QuartzCore
 
 // MARK: - Unified Source + Custom Folder Identity & Pinned Order Store
 
@@ -481,7 +482,7 @@ struct FoldersTabView: View {
     }
 }
 
-// MARK: - 120fps Pre-Cached Metal Bézier Transition Overlay (v2.3.3)
+// MARK: - True Hardware-Locked 120fps CoreAnimation Render-Server Transition Stage (v2.4.0)
 
 private struct UnfoldCardSlot: Identifiable {
     let item: CollectedItem
@@ -513,8 +514,9 @@ private struct FlyingCardSpec: Identifiable {
     var id: UUID { item.id }
 }
 
-private struct CabinetTransitionCanvas: View, Animatable {
-    var progress: CGFloat
+private struct CoreAnimationCabinetStage: UIViewRepresentable {
+    let runID: UUID
+    let isOpening: Bool
     let neighbors: [NeighborTierSnapshot]
     let activeIndex: Int
     let activeRestTop: CGFloat
@@ -528,191 +530,366 @@ private struct CabinetTransitionCanvas: View, Animatable {
     let tierWidth: CGFloat
     let containerSize: CGSize
     let scrollSnapshot: CGFloat
+    let colorScheme: ColorScheme
+    let displayScale: CGFloat
+    let onFinished: () -> Void
 
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
+    final class Coordinator {
+        var lastRunID: UUID?
+        var cachedCardImages: [UUID: CGImage] = [:]
     }
 
-    private struct CardPose {
-        let x: CGFloat
-        let y: CGFloat
-        let scale: CGFloat
-        let zIndex: Double
-        let blur: CGFloat
-        let isAboveLip: Bool
-        let clipHeight: CGFloat
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
     }
 
-    private func computeCardPose(
-        spec: FlyingCardSpec,
-        t: CGFloat,
-        pocketY: CGFloat,
-        activeScroll: CGFloat
-    ) -> CardPose {
-        let staggerNorm: CGFloat = 0.036
-        let delay = CGFloat(min(spec.idx, 6)) * staggerNorm
-        let u = SlantedCabinetMetrics.smoothstep(delay, min(0.98, delay + 0.76), t)
-
-        let p1x = spec.p1x
-        let p1y = spec.isMeasured ? spec.p1y : (spec.p1y - activeScroll)
-        let targetH = spec.targetH
-
-        let uClear = SlantedCabinetMetrics.uClear
-        let denom = 2 * uClear * (1 - uClear)
-        let s = SlantedCabinetMetrics.lerp(spec.restScale, 1.0, u)
-        let sClear = SlantedCabinetMetrics.lerp(spec.restScale, 1.0, uClear)
-
-        let p0x = spec.restX
-        let p0y = pocketY + spec.restYLocal
-        let mx = SlantedCabinetMetrics.lerp(spec.restX, p1x, 0.38)
-        let effectiveH = min(targetH, 230)
-        let rawMy = (pocketY + SlantedCabinetMetrics.lipTop) - effectiveH * sClear - 18
-        let my = max(76, rawMy)
-
-        let w0 = (1 - uClear) * (1 - uClear)
-        let w2 = uClear * uClear
-        let cx = (mx - w0 * p0x - w2 * p1x) / denom
-        let cy = (my - w0 * p0y - w2 * p1y) / denom
-
-        let oneMinusU = 1 - u
-        let x = oneMinusU * oneMinusU * p0x + 2 * oneMinusU * u * cx + u * u * p1x
-        let y = oneMinusU * oneMinusU * p0y + 2 * oneMinusU * u * cy + u * u * p1y
-
-        let isAboveLip = u >= uClear
-        let cardZ = isAboveLip ? Double(20 + max(0, 12 - spec.idx)) : Double(2 + max(0, 12 - spec.idx))
-        let cardBlur = (t > 0.002 && t < 0.998) ? SlantedCabinetMetrics.bellSpeed(u) * 0.75 : 0
-        let visibleBottomY = pocketY + SlantedCabinetMetrics.pocketBottom
-        let clipH = max(1, (visibleBottomY - y) / max(s, 0.01))
-
-        return CardPose(
-            x: x,
-            y: y,
-            scale: s,
-            zIndex: cardZ,
-            blur: cardBlur,
-            isAboveLip: isAboveLip,
-            clipHeight: clipH
-        )
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView(frame: CGRect(origin: .zero, size: containerSize))
+        view.backgroundColor = .clear
+        view.isUserInteractionEnabled = false
+        view.clipsToBounds = true
+        return view
     }
 
-    var body: some View {
-        let t = SlantedCabinetMetrics.clamp(progress, 0, 1)
-        let u1 = SlantedCabinetMetrics.smoothstep(0.0, 0.42, t)
+    @MainActor
+    private func snapshotImage<V: View>(_ view: V) -> CGImage? {
+        let renderer = ImageRenderer(content: view.environment(\.colorScheme, colorScheme))
+        renderer.scale = max(displayScale, 2.0)
+        renderer.isOpaque = false
+        return renderer.cgImage
+    }
+
+    private func buildSpringTimeline(steps: Int, duration: CFTimeInterval) -> ([CGFloat], [NSNumber]) {
+        let k: CGFloat = 175
+        let c: CGFloat = 24.5
+        let stepDt = CGFloat(duration) / CGFloat(steps)
+        let subDt = stepDt * 0.25
+
+        var p: CGFloat = 0
+        var v: CGFloat = 0
+        var raw: [CGFloat] = []
+        raw.reserveCapacity(steps + 1)
+
+        for _ in 0...steps {
+            raw.append(p)
+            for _ in 0..<4 {
+                let a = k * (1 - p) - c * v
+                v += a * subDt
+                p += v * subDt
+            }
+        }
+        let endVal = max(raw.last ?? 1, 0.001)
+        let normalized = raw.map { SlantedCabinetMetrics.clamp($0 / endVal, 0, 1) }
+        let samples = isOpening ? normalized : normalized.map { 1.0 - $0 }
+        let keyTimes = (0...steps).map { NSNumber(value: Double($0) / Double(steps)) }
+        return (samples, keyTimes)
+    }
+
+    private func makeKeyframe(
+        keyPath: String,
+        values: [Any],
+        keyTimes: [NSNumber],
+        duration: CFTimeInterval,
+        discrete: Bool = false
+    ) -> CAKeyframeAnimation {
+        let anim = CAKeyframeAnimation(keyPath: keyPath)
+        anim.values = values
+        anim.keyTimes = keyTimes
+        anim.duration = duration
+        anim.calculationMode = discrete ? .discrete : .linear
+        anim.fillMode = .forwards
+        anim.isRemovedOnCompletion = false
+        anim.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
+        return anim
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {
+        guard context.coordinator.lastRunID != runID else { return }
+        context.coordinator.lastRunID = runID
+
+        let currentRunID = runID
+        let rootLayer = uiView.layer
+        rootLayer.sublayers?.forEach { $0.removeFromSuperlayer() }
+        uiView.frame = CGRect(origin: .zero, size: containerSize)
+
+        let scale = max(displayScale, 2.0)
+        let pad: CGFloat = 16
+        let steps = 60
+        let duration: CFTimeInterval = isOpening ? 0.68 : 0.64
+        let (tSamples, keyTimes) = buildSpringTimeline(steps: steps, duration: duration)
+
+        // Warm synchronous NSCache for crisp Retina snapshots
+        for spec in flyingCards {
+            let cover = spec.item.coverLocalPath ?? spec.item.mediaItems.first?.localImagePath
+            ImageMemoryCache.shared.warmUpSync(localPath: cover, maxPixelSize: 480)
+            ImageMemoryCache.shared.warmUpSync(localPath: spec.item.authorAvatarLocalPath, maxPixelSize: 96)
+        }
+        for neighbor in neighbors {
+            for item in neighbor.previewItems {
+                let cover = item.coverLocalPath ?? item.mediaItems.first?.localImagePath
+                ImageMemoryCache.shared.warmUpSync(localPath: cover, maxPixelSize: 480)
+                ImageMemoryCache.shared.warmUpSync(localPath: item.authorAvatarLocalPath, maxPixelSize: 96)
+            }
+        }
 
         let launchY = SlantedCabinetMetrics.clamp(activeRestTop + 36, activeRestTop, containerSize.height * 0.34)
-        let liftU = SlantedCabinetMetrics.smoothstep(0.0, 0.28, t)
-        let dropU = SlantedCabinetMetrics.smoothstep(0.42, 0.82, t)
-        let pocketY = SlantedCabinetMetrics.lerp(activeRestTop, launchY, liftU) + dropU * (containerSize.height + 90 - launchY)
-        let pocketAlpha = Double(1.0 - SlantedCabinetMetrics.smoothstep(0.66, 0.84, t))
+        let pocketYs: [CGFloat] = tSamples.map { t in
+            let liftU = SlantedCabinetMetrics.smoothstep(0.0, 0.28, t)
+            let dropU = SlantedCabinetMetrics.smoothstep(0.42, 0.82, t)
+            return SlantedCabinetMetrics.lerp(activeRestTop, launchY, liftU) + dropU * (containerSize.height + 90 - launchY)
+        }
+        let pocketAlphas: [NSNumber] = tSamples.map { t in
+            NSNumber(value: Double(1.0 - SlantedCabinetMetrics.smoothstep(0.66, 0.84, t)))
+        }
+        let u1Samples: [CGFloat] = tSamples.map { SlantedCabinetMetrics.smoothstep(0.0, 0.42, $0) }
+        let activeZs: [NSNumber] = tSamples.map { t in
+            NSNumber(value: t >= 0.28 ? 70.0 : Double(15 + activeIndex))
+        }
 
-        let activeScroll = scrollSnapshot * SlantedCabinetMetrics.smoothstep(0.75, 1.0, t)
-        let activeZ: Double = t >= 0.28 ? 70.0 : Double(15 + activeIndex)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        CATransaction.setCompletionBlock {
+            DispatchQueue.main.async {
+                if context.coordinator.lastRunID == currentRunID {
+                    onFinished()
+                }
+            }
+        }
 
-        let newFolderDy = (containerSize.height - newFolderRestTop + 60) * u1
-        let newFolderAlpha = Double(1.0 - SlantedCabinetMetrics.smoothstep(0.0, 0.30, t))
+        // 1. Pre-rendered neighbor folder layers
+        for neighbor in neighbors {
+            let tierView = SlantedCabinetFolderTierView(
+                index: neighbor.index,
+                title: neighbor.title,
+                theme: neighbor.theme,
+                items: neighbor.previewItems,
+                tierWidth: tierWidth,
+                totalCountOverride: neighbor.totalCount,
+                preSortedPreviews: neighbor.previewItems
+            )
+            .padding(pad)
 
-        ZStack(alignment: .topLeading) {
-            // 1. Pre-cached neighbor tiers (pure GPU transform, zero per-frame filter/sort/blur)
-            ForEach(neighbors) { neighbor in
+            guard let cgImg = snapshotImage(tierView) else { continue }
+            let layer = CALayer()
+            layer.contents = cgImg
+            layer.contentsScale = scale
+            layer.anchorPoint = .zero
+            layer.bounds = CGRect(x: 0, y: 0, width: tierWidth + pad * 2, height: SlantedCabinetMetrics.tierHeight + pad * 2)
+            layer.zPosition = CGFloat(15 + neighbor.index)
+
+            let posValues: [NSValue] = u1Samples.map { u1 in
                 let dy = neighbor.index < activeIndex
                     ? -(neighbor.restTop + 200) * u1
                     : (containerSize.height - neighbor.restTop + 60) * u1
-
-                SlantedCabinetFolderTierView(
-                    index: neighbor.index,
-                    title: neighbor.title,
-                    theme: neighbor.theme,
-                    items: neighbor.previewItems,
-                    tierWidth: tierWidth,
-                    totalCountOverride: neighbor.totalCount,
-                    preSortedPreviews: neighbor.previewItems
-                )
-                .padding(14)
-                .drawingGroup()
-                .padding(-14)
-                .offset(x: SlantedCabinetMetrics.horizontalPadding, y: neighbor.restTop + dy)
-                .opacity(1.0 - Double(u1) * 0.25)
-                .zIndex(Double(15 + neighbor.index))
+                return NSValue(cgPoint: CGPoint(x: SlantedCabinetMetrics.horizontalPadding - pad, y: neighbor.restTop + dy - pad))
             }
+            let alphaValues: [NSNumber] = u1Samples.map { NSNumber(value: Double(1.0 - $0 * 0.25)) }
 
-            // 1b. Mirrored bottom New Folder dashed card
-            if newFolderAlpha > 0.01 && newFolderRestTop < containerSize.height + 40 {
-                BauhausNewFolderCard(compact: true)
-                    .frame(width: tierWidth)
-                    .drawingGroup()
-                    .offset(x: SlantedCabinetMetrics.horizontalPadding, y: newFolderRestTop + newFolderDy)
-                    .opacity(newFolderAlpha)
-                    .zIndex(Double(15 + totalEntriesCount))
-            }
-
-            // 2. Active folder isolated stacking context (pre-rasterized Metal textures)
-            ZStack(alignment: .topLeading) {
-                if pocketAlpha > 0.01 {
-                    SlantedCabinetBackplateView(
-                        tabPos: activeIndex % 5,
-                        title: folderTitle,
-                        itemCount: totalFolderItemCount,
-                        theme: theme,
-                        tierWidth: tierWidth
-                    )
-                    .padding(14)
-                    .drawingGroup()
-                    .padding(-14)
-                    .offset(x: SlantedCabinetMetrics.horizontalPadding, y: pocketY)
-                    .opacity(pocketAlpha)
-                    .zIndex(1)
-                }
-
-                ForEach(flyingCards) { spec in
-                    let pose = computeCardPose(
-                        spec: spec,
-                        t: t,
-                        pocketY: pocketY,
-                        activeScroll: activeScroll
-                    )
-                    let maxCardH = spec.targetH + 40
-                    let scissorH = pose.isAboveLip ? maxCardH : min(maxCardH, pose.clipHeight)
-
-                    CollectionCardView(item: spec.item)
-                        .frame(width: colWidth, alignment: .top)
-                        .drawingGroup()
-                        .frame(width: colWidth, height: scissorH, alignment: .top)
-                        .clipped()
-                        .scaleEffect(pose.scale, anchor: .topLeading)
-                        .blur(radius: pose.blur > 0.08 ? pose.blur : 0)
-                        .offset(x: pose.x, y: pose.y)
-                        .zIndex(pose.zIndex)
-                }
-
-                if pocketAlpha > 0.01 {
-                    SlantedCabinetFrontLipView(theme: theme, tierWidth: tierWidth)
-                        .padding(14)
-                        .drawingGroup()
-                        .padding(-14)
-                        .offset(x: SlantedCabinetMetrics.horizontalPadding, y: pocketY + SlantedCabinetMetrics.lipTop)
-                        .opacity(pocketAlpha)
-                        .zIndex(14)
-                }
-            }
-            .zIndex(activeZ)
+            layer.position = posValues.last?.cgPointValue ?? .zero
+            layer.opacity = alphaValues.last?.floatValue ?? 1
+            layer.add(makeKeyframe(keyPath: "position", values: posValues, keyTimes: keyTimes, duration: duration), forKey: "pos")
+            layer.add(makeKeyframe(keyPath: "opacity", values: alphaValues, keyTimes: keyTimes, duration: duration), forKey: "op")
+            rootLayer.addSublayer(layer)
         }
-        .frame(width: containerSize.width, height: containerSize.height, alignment: .topLeading)
-        .allowsHitTesting(false)
+
+        // 1b. Mirrored dashed New Folder card (non-material translucent paper, never turns black!)
+        if newFolderRestTop < containerSize.height + 40 {
+            let newCardView = BauhausNewFolderCard(compact: true)
+                .frame(width: tierWidth)
+                .padding(pad)
+            if let cgImg = snapshotImage(newCardView) {
+                let ptH = CGFloat(cgImg.height) / scale
+                let layer = CALayer()
+                layer.contents = cgImg
+                layer.contentsScale = scale
+                layer.anchorPoint = .zero
+                layer.bounds = CGRect(x: 0, y: 0, width: tierWidth + pad * 2, height: ptH)
+                layer.zPosition = CGFloat(15 + totalEntriesCount)
+
+                let posValues: [NSValue] = u1Samples.map { u1 in
+                    let dy = (containerSize.height - newFolderRestTop + 60) * u1
+                    return NSValue(cgPoint: CGPoint(x: SlantedCabinetMetrics.horizontalPadding - pad, y: newFolderRestTop + dy - pad))
+                }
+                let alphaValues: [NSNumber] = tSamples.map { t in
+                    NSNumber(value: Double(1.0 - SlantedCabinetMetrics.smoothstep(0.0, 0.30, t)))
+                }
+                layer.position = posValues.last?.cgPointValue ?? .zero
+                layer.opacity = alphaValues.last?.floatValue ?? 0
+                layer.add(makeKeyframe(keyPath: "position", values: posValues, keyTimes: keyTimes, duration: duration), forKey: "pos")
+                layer.add(makeKeyframe(keyPath: "opacity", values: alphaValues, keyTimes: keyTimes, duration: duration), forKey: "op")
+                rootLayer.addSublayer(layer)
+            }
+        }
+
+        // 2. Active folder isolated CALayer container (isolates internal zPosition cleanly!)
+        let activeContainer = CALayer()
+        activeContainer.anchorPoint = .zero
+        activeContainer.position = .zero
+        activeContainer.bounds = CGRect(origin: .zero, size: containerSize)
+        activeContainer.zPosition = CGFloat(activeZs.last?.doubleValue ?? 70)
+        activeContainer.add(makeKeyframe(keyPath: "zPosition", values: activeZs, keyTimes: keyTimes, duration: duration, discrete: true), forKey: "z")
+        rootLayer.addSublayer(activeContainer)
+
+        // 2a. Active backplate layer
+        let backView = SlantedCabinetBackplateView(
+            tabPos: activeIndex % 5,
+            title: folderTitle,
+            itemCount: totalFolderItemCount,
+            theme: theme,
+            tierWidth: tierWidth
+        )
+        .padding(pad)
+        if let cgBack = snapshotImage(backView) {
+            let backLayer = CALayer()
+            backLayer.contents = cgBack
+            backLayer.contentsScale = scale
+            backLayer.anchorPoint = .zero
+            backLayer.bounds = CGRect(x: 0, y: 0, width: tierWidth + pad * 2, height: SlantedCabinetMetrics.tierHeight + pad * 2)
+            backLayer.zPosition = 1
+
+            let posValues = pocketYs.map { NSValue(cgPoint: CGPoint(x: SlantedCabinetMetrics.horizontalPadding - pad, y: $0 - pad)) }
+            backLayer.position = posValues.last?.cgPointValue ?? .zero
+            backLayer.opacity = pocketAlphas.last?.floatValue ?? 0
+            backLayer.add(makeKeyframe(keyPath: "position", values: posValues, keyTimes: keyTimes, duration: duration), forKey: "pos")
+            backLayer.add(makeKeyframe(keyPath: "opacity", values: pocketAlphas, keyTimes: keyTimes, duration: duration), forKey: "op")
+            activeContainer.addSublayer(backLayer)
+        }
+
+        // 2b. Flying real CollectionCardView layers (exact quadratic Bézier + hardware mask clip + discrete zPosition)
+        let uClear = SlantedCabinetMetrics.uClear
+        let denom = 2 * uClear * (1 - uClear)
+        let w0 = (1 - uClear) * (1 - uClear)
+        let w2 = uClear * uClear
+
+        for spec in flyingCards {
+            let cgCard: CGImage?
+            if let existing = context.coordinator.cachedCardImages[spec.item.id] {
+                cgCard = existing
+            } else {
+                let cardView = CollectionCardView(item: spec.item, fixedWidth: colWidth)
+                    .frame(width: colWidth, alignment: .top)
+                let rendered = snapshotImage(cardView)
+                if let rendered {
+                    context.coordinator.cachedCardImages[spec.item.id] = rendered
+                }
+                cgCard = rendered
+            }
+            guard let cgCard else { continue }
+
+            let cardPtH = max(CGFloat(cgCard.height) / scale, spec.targetH)
+            let cardLayer = CALayer()
+            cardLayer.contents = cgCard
+            cardLayer.contentsScale = scale
+            cardLayer.anchorPoint = .zero
+            cardLayer.bounds = CGRect(x: 0, y: 0, width: colWidth, height: cardPtH)
+
+            let maskLayer = CALayer()
+            maskLayer.backgroundColor = UIColor.black.cgColor
+            maskLayer.anchorPoint = .zero
+            maskLayer.position = .zero
+            maskLayer.bounds = CGRect(x: 0, y: 0, width: colWidth + 6, height: cardPtH + 6)
+            cardLayer.mask = maskLayer
+
+            let staggerNorm: CGFloat = 0.036
+            let delay = CGFloat(min(spec.idx, 6)) * staggerNorm
+
+            var posValues: [NSValue] = []
+            var scaleValues: [NSNumber] = []
+            var zValues: [NSNumber] = []
+            var maskHValues: [NSNumber] = []
+            posValues.reserveCapacity(steps + 1)
+            scaleValues.reserveCapacity(steps + 1)
+            zValues.reserveCapacity(steps + 1)
+            maskHValues.reserveCapacity(steps + 1)
+
+            for i in 0...steps {
+                let t = tSamples[i]
+                let pocketY = pocketYs[i]
+                let activeScroll = scrollSnapshot * SlantedCabinetMetrics.smoothstep(0.75, 1.0, t)
+
+                let u = SlantedCabinetMetrics.smoothstep(delay, min(0.98, delay + 0.76), t)
+                let p1x = spec.p1x
+                let p1y = spec.isMeasured ? spec.p1y : (spec.p1y - activeScroll)
+                let s = SlantedCabinetMetrics.lerp(spec.restScale, 1.0, u)
+                let sClear = SlantedCabinetMetrics.lerp(spec.restScale, 1.0, uClear)
+
+                let p0x = spec.restX
+                let p0y = pocketY + spec.restYLocal
+                let mx = SlantedCabinetMetrics.lerp(spec.restX, p1x, 0.38)
+                let effectiveH = min(spec.targetH, 230)
+                let rawMy = (pocketY + SlantedCabinetMetrics.lipTop) - effectiveH * sClear - 18
+                let my = max(76, rawMy)
+
+                let cx = (mx - w0 * p0x - w2 * p1x) / denom
+                let cy = (my - w0 * p0y - w2 * p1y) / denom
+
+                let oneMinusU = 1 - u
+                let x = oneMinusU * oneMinusU * p0x + 2 * oneMinusU * u * cx + u * u * p1x
+                let y = oneMinusU * oneMinusU * p0y + 2 * oneMinusU * u * cy + u * u * p1y
+
+                let isAboveLip = u >= uClear
+                let zVal = isAboveLip ? Double(20 + max(0, 12 - spec.idx)) : Double(2 + max(0, 12 - spec.idx))
+                let visibleBottomY = pocketY + SlantedCabinetMetrics.pocketBottom
+                let clipH = isAboveLip ? (cardPtH + 6) : max(1, min(cardPtH + 6, (visibleBottomY - y) / max(s, 0.01)))
+
+                posValues.append(NSValue(cgPoint: CGPoint(x: x, y: y)))
+                scaleValues.append(NSNumber(value: Double(s)))
+                zValues.append(NSNumber(value: zVal))
+                maskHValues.append(NSNumber(value: Double(clipH)))
+            }
+
+            cardLayer.position = posValues.last?.cgPointValue ?? .zero
+            let finalScale = CGFloat(scaleValues.last?.doubleValue ?? 1.0)
+            cardLayer.transform = CATransform3DMakeScale(finalScale, finalScale, 1)
+            cardLayer.zPosition = CGFloat(zValues.last?.doubleValue ?? 20)
+            maskLayer.bounds = CGRect(x: 0, y: 0, width: colWidth + 6, height: CGFloat(maskHValues.last?.doubleValue ?? Double(cardPtH + 6)))
+
+            cardLayer.add(makeKeyframe(keyPath: "position", values: posValues, keyTimes: keyTimes, duration: duration), forKey: "pos")
+            cardLayer.add(makeKeyframe(keyPath: "transform.scale", values: scaleValues, keyTimes: keyTimes, duration: duration), forKey: "sc")
+            cardLayer.add(makeKeyframe(keyPath: "zPosition", values: zValues, keyTimes: keyTimes, duration: duration, discrete: true), forKey: "z")
+            maskLayer.add(makeKeyframe(keyPath: "bounds.size.height", values: maskHValues, keyTimes: keyTimes, duration: duration), forKey: "mh")
+
+            activeContainer.addSublayer(cardLayer)
+        }
+
+        // 2c. Active front lip layer (strictly at zPosition = 14)
+        let frontView = SlantedCabinetFrontLipView(theme: theme, tierWidth: tierWidth)
+            .padding(pad)
+        if let cgFront = snapshotImage(frontView) {
+            let frontLayer = CALayer()
+            frontLayer.contents = cgFront
+            frontLayer.contentsScale = scale
+            frontLayer.anchorPoint = .zero
+            frontLayer.bounds = CGRect(x: 0, y: 0, width: tierWidth + pad * 2, height: SlantedCabinetMetrics.lipHeight + pad * 2)
+            frontLayer.zPosition = 14
+
+            let posValues = pocketYs.map { NSValue(cgPoint: CGPoint(x: SlantedCabinetMetrics.horizontalPadding - pad, y: $0 + SlantedCabinetMetrics.lipTop - pad)) }
+            frontLayer.position = posValues.last?.cgPointValue ?? .zero
+            frontLayer.opacity = pocketAlphas.last?.floatValue ?? 0
+            frontLayer.add(makeKeyframe(keyPath: "position", values: posValues, keyTimes: keyTimes, duration: duration), forKey: "pos")
+            frontLayer.add(makeKeyframe(keyPath: "opacity", values: pocketAlphas, keyTimes: keyTimes, duration: duration), forKey: "op")
+            activeContainer.addSublayer(frontLayer)
+        }
+
+        CATransaction.commit()
     }
 }
 
 struct FolderUnfoldOverlayView: View {
     let session: OpenedFolderSession
+    let cardZoomNamespace: Namespace.ID
+    var onStageReady: (() -> Void)? = nil
     let onClose: () -> Void
     var onSelectTag: ((String) -> Void)? = nil
 
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
     @Query(sort: \CollectionFolder.sortOrder) private var customFolders: [CollectionFolder]
     @Query(sort: \CollectedItem.createdAt, order: .reverse) private var allItems: [CollectedItem]
 
     @State private var orderStore = FolderOrderStore.shared
-    @State private var transitionProgress: CGFloat = 0
+    @State private var stageRunID: UUID? = nil
     @State private var showBackdrop = false
     @State private var showFoldersHeader = true
     @State private var showDetailHeader = false
@@ -898,13 +1075,12 @@ struct FolderUnfoldOverlayView: View {
             let newFolderRestTop = firstRestTop + stackHeight + 18
 
             ZStack(alignment: .topLeading) {
-                // CoreAnimation-driven backdrop (outside Animatable for 0 CPU cost per frame)
                 LiquidHeaderBackdrop()
                     .opacity(showBackdrop ? 1.0 : 0.0)
                     .allowsHitTesting(false)
                     .zIndex(0)
 
-                // Keep real ScrollView mounted behind transition canvas so exact measuredCardFrames are live from frame 0
+                // Keep real ScrollView mounted behind transition stage so exact measuredCardFrames populate on Frame 0
                 ScrollView {
                     if folderItems.isEmpty {
                         emptyFolderState
@@ -914,10 +1090,14 @@ struct FolderUnfoldOverlayView: View {
                         HStack(alignment: .top, spacing: colSpacing) {
                             VStack(spacing: colSpacing) {
                                 ForEach(layout.left) { slot in
-                                    NavigationLink(value: slot.item.id) {
-                                        CollectionCardView(item: slot.item)
+                                    let zoomKey = "folder-\(slot.item.id.uuidString)"
+                                    NavigationLink(value: ItemDetailRoute(itemID: slot.item.id, zoomSourceID: zoomKey)) {
+                                        CollectionCardView(item: slot.item, fixedWidth: colWidth)
                                     }
                                     .buttonStyle(.plain)
+                                    .matchedTransitionSource(id: zoomKey, in: cardZoomNamespace) { source in
+                                        source.clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    }
                                     .contextMenu { cardContextMenu(for: slot.item) }
                                     .onGeometryChange(for: CGRect.self) { proxy in
                                         proxy.frame(in: .named("folderOverlaySpace"))
@@ -932,10 +1112,14 @@ struct FolderUnfoldOverlayView: View {
 
                             VStack(spacing: colSpacing) {
                                 ForEach(layout.right) { slot in
-                                    NavigationLink(value: slot.item.id) {
-                                        CollectionCardView(item: slot.item)
+                                    let zoomKey = "folder-\(slot.item.id.uuidString)"
+                                    NavigationLink(value: ItemDetailRoute(itemID: slot.item.id, zoomSourceID: zoomKey)) {
+                                        CollectionCardView(item: slot.item, fixedWidth: colWidth)
                                     }
                                     .buttonStyle(.plain)
+                                    .matchedTransitionSource(id: zoomKey, in: cardZoomNamespace) { source in
+                                        source.clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    }
                                     .contextMenu { cardContextMenu(for: slot.item) }
                                     .onGeometryChange(for: CGRect.self) { proxy in
                                         proxy.frame(in: .named("folderOverlaySpace"))
@@ -964,7 +1148,7 @@ struct FolderUnfoldOverlayView: View {
                 .allowsHitTesting(isSettledOpen && !isClosing)
                 .zIndex(50)
 
-                if !(isSettledOpen && !isClosing) {
+                if let activeRunID = stageRunID, !(isSettledOpen && !isClosing) {
                     let neighborSnapshots = buildNeighborSnapshots(containerSize: geo.size, containerMinY: containerFrame.minY)
                     let cardSpecs = buildFlyingCardSpecs(
                         viewportHeight: geo.size.height,
@@ -973,8 +1157,9 @@ struct FolderUnfoldOverlayView: View {
                         fallbackTargets: fallbackTargets
                     )
 
-                    CabinetTransitionCanvas(
-                        progress: transitionProgress,
+                    CoreAnimationCabinetStage(
+                        runID: activeRunID,
+                        isOpening: !isClosing,
                         neighbors: neighborSnapshots,
                         activeIndex: effectiveActiveIndex,
                         activeRestTop: activeRestTop,
@@ -987,7 +1172,16 @@ struct FolderUnfoldOverlayView: View {
                         colWidth: colWidth,
                         tierWidth: tierWidth,
                         containerSize: geo.size,
-                        scrollSnapshot: isClosing ? closeScrollSnapshot : 0
+                        scrollSnapshot: isClosing ? closeScrollSnapshot : 0,
+                        colorScheme: colorScheme,
+                        displayScale: displayScale,
+                        onFinished: {
+                            if isClosing {
+                                onClose()
+                            } else {
+                                isSettledOpen = true
+                            }
+                        }
                     )
                     .zIndex(60)
                 }
@@ -995,12 +1189,13 @@ struct FolderUnfoldOverlayView: View {
             .coordinateSpace(name: "folderOverlaySpace")
             .overlay(alignment: .top) {
                 ZStack(alignment: .top) {
-                    // Sequential CoreAnimation fade: folders header exits BEFORE detail header enters (zero overlap, 0 Animatable cost)
-                    ProgressiveBlurTopHeader {
-                        foldersMirrorHeaderContent
+                    if stageRunID != nil {
+                        ProgressiveBlurTopHeader {
+                            foldersMirrorHeaderContent
+                        }
+                        .opacity(showFoldersHeader ? 1.0 : 0.0)
+                        .allowsHitTesting(false)
                     }
-                    .opacity(showFoldersHeader ? 1.0 : 0.0)
-                    .allowsHitTesting(false)
 
                     ProgressiveBlurTopHeader {
                         VStack(spacing: 8) {
@@ -1081,12 +1276,14 @@ struct FolderUnfoldOverlayView: View {
             hasAppeared = true
             isClosing = false
             isSettledOpen = false
-            transitionProgress = 0
             showBackdrop = false
             showFoldersHeader = true
             showDetailHeader = false
 
+            // Wait 1 layout beat so hidden ScrollView populates exact measuredCardFrames before CoreAnimation snapshots & launches
             DispatchQueue.main.async {
+                onStageReady?()
+                stageRunID = UUID()
                 withAnimation(.easeOut(duration: 0.24)) {
                     showBackdrop = true
                 }
@@ -1095,13 +1292,6 @@ struct FolderUnfoldOverlayView: View {
                 }
                 withAnimation(.easeOut(duration: 0.24).delay(0.22)) {
                     showDetailHeader = true
-                }
-                withAnimation(.spring(response: 0.78, dampingFraction: 0.88)) {
-                    transitionProgress = 1.0
-                } completion: {
-                    if !isClosing {
-                        isSettledOpen = true
-                    }
                 }
             }
         }
@@ -1332,27 +1522,22 @@ struct FolderUnfoldOverlayView: View {
     private func triggerClose() {
         guard !isClosing else { return }
         closeScrollSnapshot = max(scrollOffset, 0)
-        transitionProgress = 1.0
         isClosing = true
         isSettledOpen = false
+        stageRunID = UUID()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
 
-        DispatchQueue.main.async {
-            withAnimation(.easeOut(duration: 0.16)) {
-                showDetailHeader = false
-            }
-            withAnimation(.easeOut(duration: 0.22).delay(0.32)) {
-                showFoldersHeader = true
-            }
-            withAnimation(.easeIn(duration: 0.22).delay(0.42)) {
-                showBackdrop = false
-            }
-            withAnimation(.spring(response: 0.74, dampingFraction: 0.90)) {
-                transitionProgress = 0.0
-                dragDismissX = 0
-            } completion: {
-                onClose()
-            }
+        withAnimation(.easeOut(duration: 0.16)) {
+            showDetailHeader = false
+        }
+        withAnimation(.easeOut(duration: 0.22).delay(0.28)) {
+            showFoldersHeader = true
+        }
+        withAnimation(.easeIn(duration: 0.20).delay(0.38)) {
+            showBackdrop = false
+        }
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
+            dragDismissX = 0
         }
     }
 

@@ -2,25 +2,38 @@ import SwiftUI
 
 struct CollectionCardView: View {
     let item: CollectedItem
+    var fixedWidth: CGFloat? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if hasCover {
-                Color.clear
-                    .aspectRatio(item.coverAspectRatio, contentMode: .fit)
-                    .overlay {
-                        GeometryReader { imgGeo in
-                            CachedLocalImage(
-                                localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
-                                remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
-                                contentMode: .fill,
-                                maxPixelSize: 480
-                            )
-                            .frame(width: imgGeo.size.width, height: imgGeo.size.height)
-                            .clipped()
-                        }
-                    }
+                if let fixedWidth {
+                    let coverHeight = fixedWidth / max(item.coverAspectRatio, 0.45)
+                    CachedLocalImage(
+                        localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
+                        remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
+                        contentMode: .fill,
+                        maxPixelSize: 480
+                    )
+                    .frame(width: fixedWidth, height: coverHeight)
                     .clipped()
+                } else {
+                    Color.clear
+                        .aspectRatio(item.coverAspectRatio, contentMode: .fit)
+                        .overlay {
+                            GeometryReader { imgGeo in
+                                CachedLocalImage(
+                                    localPath: item.coverLocalPath ?? item.mediaItems.first?.localImagePath,
+                                    remoteURL: item.coverRemoteURL ?? item.mediaItems.first?.remoteImageURL,
+                                    contentMode: .fill,
+                                    maxPixelSize: 480
+                                )
+                                .frame(width: imgGeo.size.width, height: imgGeo.size.height)
+                                .clipped()
+                            }
+                        }
+                        .clipped()
+                }
             }
 
             VStack(alignment: .leading, spacing: 6) {

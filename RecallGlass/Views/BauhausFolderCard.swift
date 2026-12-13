@@ -737,7 +737,7 @@ struct BauhausNewFolderCard: View {
     var body: some View {
         ZStack {
             ThumbNotchPocketShape()
-                .fill(.ultraThinMaterial)
+                .fill(SwissEditorialPalette.cardSurface.opacity(0.76))
                 .overlay(
                     ThumbNotchPocketShape()
                         .stroke(
@@ -1142,7 +1142,7 @@ struct SlantedCabinetFolderTierView: View {
                         tierWidth: tierWidth,
                         colWidth: colWidth
                     )
-                    CollectionCardView(item: item)
+                    CollectionCardView(item: item, fixedWidth: colWidth)
                         .frame(width: colWidth, alignment: .top)
                         .scaleEffect(slot.scale, anchor: .topLeading)
                         .offset(x: slot.xLocal, y: slot.yLocal)

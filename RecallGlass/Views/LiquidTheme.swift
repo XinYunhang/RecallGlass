@@ -142,6 +142,17 @@ final class ImageMemoryCache: @unchecked Sendable {
         cache.setObject(image, forKey: key as NSString, cost: max(cost, 1))
     }
 
+    func warmUpSync(localPath: String?, maxPixelSize: CGFloat) {
+        guard let localPath, !localPath.isEmpty else { return }
+        let key = "\(localPath)#\(Int(maxPixelSize))"
+        if image(forKey: key) != nil { return }
+        guard let fileURL = AppGroupConfig.resolveMediaURL(relativePath: localPath),
+              let decoded = Self.decodeDownsampled(url: fileURL, maxPixelSize: maxPixelSize) else {
+            return
+        }
+        setImage(decoded, forKey: key)
+    }
+
     nonisolated static func decodeDownsampled(url: URL, maxPixelSize: CGFloat) -> UIImage? {
         let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else {
