@@ -9,9 +9,9 @@ struct FeedTabView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
 
-    @Namespace private var feedZoomNamespace
     @State private var path = NavigationPath()
     @State private var searchText = ""
+    @State private var showingSettings = false
     @State private var refreshErrorMessage: String?
 
     private var filteredItems: [CollectedItem] {
@@ -49,25 +49,36 @@ struct FeedTabView: View {
             .navigationBarTitleDisplayMode(.inline)
             .searchable(
                 text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .automatic),
+                placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "搜索收藏内容"
             )
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Text("Recall")
                         .font(.title2.bold())
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .sharedBackgroundVisibility(.hidden)
+
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        showingSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("设置")
                 }
             }
             .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: UUID.self) { itemID in
-                Group {
-                    if let item = items.first(where: { $0.id == itemID }) {
-                        ItemDetailView(item: item)
-                    } else {
-                        ContentUnavailableView("内容已删除", systemImage: "trash")
-                    }
+                if let item = items.first(where: { $0.id == itemID }) {
+                    ItemDetailView(item: item)
+                } else {
+                    ContentUnavailableView("内容已删除", systemImage: "trash")
                 }
-                .navigationTransition(.zoom(sourceID: itemID, in: feedZoomNamespace))
+            }
+            .sheet(isPresented: $showingSettings) {
+                SettingsSheet(items: items)
             }
             .alert("刷新媒体失败", isPresented: Binding(
                 get: { refreshErrorMessage != nil },
@@ -83,9 +94,6 @@ struct FeedTabView: View {
     private func feedCardLink(for item: CollectedItem) -> some View {
         NavigationLink(value: item.id) {
             FeedCardView(item: item)
-                .matchedTransitionSource(id: item.id, in: feedZoomNamespace) { source in
-                    source.clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous))
-                }
         }
         .buttonStyle(.plain)
         .contextMenu {

@@ -20,6 +20,7 @@ struct ItemDetailView: View {
     @State private var feedbackMessage: String?
     @State private var successTick = 0
     @State private var errorTick = 0
+    @State private var isViewActive = false
     @State private var pendingDeleteOnDisappear = false
 
     private var displayAssets: [MediaAsset] {
@@ -53,7 +54,10 @@ struct ItemDetailView: View {
                         assets: assets,
                         currentIndex: $currentMediaIndex,
                         onSaveAsset: { saveMedia($0) },
-                        onOpenLightbox: { idx in lightboxRequest = LightboxRequest(index: idx) }
+                        onOpenLightbox: { idx in
+                            guard isViewActive else { return }
+                            lightboxRequest = LightboxRequest(index: idx)
+                        }
                     )
                 }
 
@@ -68,6 +72,7 @@ struct ItemDetailView: View {
             .padding(.bottom, 28)
         }
         .background(DotGridBackground())
+        .allowsHitTesting(isViewActive)
         .navigationTitle(item.platform.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { detailToolbar(assets: assets) }
@@ -84,7 +89,12 @@ struct ItemDetailView: View {
         } message: {
             Text(feedbackMessage ?? "")
         }
+        .onAppear {
+            isViewActive = true
+        }
         .onDisappear {
+            isViewActive = false
+            lightboxRequest = nil
             performPendingDeleteIfNeeded()
         }
     }

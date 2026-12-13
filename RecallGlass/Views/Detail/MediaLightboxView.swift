@@ -18,23 +18,58 @@ struct MediaLightboxView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Color.black.ignoresSafeArea()
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-            TabView(selection: $currentIndex) {
-                ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
-                    lightboxSlide(for: asset, index: index)
-                        .tag(index)
+                TabView(selection: $currentIndex) {
+                    ForEach(Array(assets.enumerated()), id: \.element.id) { index, asset in
+                        lightboxSlide(for: asset, index: index)
+                            .tag(index)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .ignoresSafeArea()
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
+            .toolbarBackground(.black.opacity(0.45), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .accessibilityLabel("关闭")
+                }
+
+                if assets.count > 1 {
+                    ToolbarItem(placement: .principal) {
+                        Text("\(currentIndex + 1) / \(assets.count)")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.white)
+                    }
+                }
+
+                if assets.indices.contains(currentIndex) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            saveAsset(assets[currentIndex])
+                        } label: {
+                            if isSaving {
+                                ProgressView().tint(.white)
+                            } else {
+                                Image(systemName: "arrow.down.to.line")
+                            }
+                        }
+                        .disabled(isSaving)
+                        .accessibilityLabel("保存到相册")
+                    }
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            .ignoresSafeArea()
-
-            topBar
-                .padding(.horizontal, 16)
-                .padding(.top, 12)
         }
-        .statusBarHidden(false)
         .sensoryFeedback(.success, trigger: successTick)
         .sensoryFeedback(.error, trigger: errorTick)
         .alert("相册保存", isPresented: Binding(
@@ -44,54 +79,6 @@ struct MediaLightboxView: View {
             Button("好的", role: .cancel) { feedbackMessage = nil }
         } message: {
             Text(feedbackMessage ?? "")
-        }
-    }
-
-    private var topBar: some View {
-        HStack {
-            if assets.count > 1 {
-                Text("\(currentIndex + 1) / \(assets.count)")
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .glassEffect(.regular.tint(.black.opacity(0.45)), in: Capsule())
-            }
-
-            Spacer()
-
-            if assets.indices.contains(currentIndex) {
-                Button {
-                    saveAsset(assets[currentIndex])
-                } label: {
-                    Group {
-                        if isSaving {
-                            ProgressView().tint(.white)
-                        } else {
-                            Image(systemName: "arrow.down.to.line")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(.white)
-                        }
-                    }
-                    .frame(width: 38, height: 38)
-                    .glassEffect(.regular.tint(.black.opacity(0.45)).interactive(), in: Circle())
-                }
-                .buttonStyle(.plain)
-                .disabled(isSaving)
-                .accessibilityLabel("保存到相册")
-            }
-
-            Button {
-                dismiss()
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 38, height: 38)
-                    .glassEffect(.regular.tint(.black.opacity(0.45)).interactive(), in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("关闭")
         }
     }
 

@@ -99,6 +99,7 @@ final class ContentImportManager {
             let item = buildCollectedItem(from: post, itemID: itemID, archived: archived)
             modelContext.insert(item)
             try modelContext.save()
+            LinkBackupService.shared.appendIfNeeded(item: item)
 
             updateTask(id: taskID, progress: 1.0, stageText: "已收入本地收藏", state: .completed)
             try? await Task.sleep(for: .seconds(2))
@@ -149,6 +150,7 @@ final class ContentImportManager {
         let item = buildCollectedItem(from: post, itemID: itemID, archived: archived)
         modelContext.insert(item)
         try modelContext.save()
+        LinkBackupService.shared.appendIfNeeded(item: item)
         return item
     }
 

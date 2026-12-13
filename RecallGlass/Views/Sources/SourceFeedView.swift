@@ -9,7 +9,6 @@ struct SourceFeedView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
 
-    @Namespace private var sourceItemZoomNamespace
     @State private var searchText = ""
     @State private var refreshErrorMessage: String?
 
@@ -51,18 +50,15 @@ struct SourceFeedView: View {
         .navigationBarTitleDisplayMode(.inline)
         .searchable(
             text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .automatic),
+            placement: .navigationBarDrawer(displayMode: .always),
             prompt: "在\(platform.displayName)中搜索"
         )
         .navigationDestination(for: UUID.self) { itemID in
-            Group {
-                if let item = items.first(where: { $0.id == itemID }) {
-                    ItemDetailView(item: item)
-                } else {
-                    ContentUnavailableView("内容已删除", systemImage: "trash")
-                }
+            if let item = items.first(where: { $0.id == itemID }) {
+                ItemDetailView(item: item)
+            } else {
+                ContentUnavailableView("内容已删除", systemImage: "trash")
             }
-            .navigationTransition(.zoom(sourceID: itemID, in: sourceItemZoomNamespace))
         }
         .alert("刷新媒体失败", isPresented: Binding(
             get: { refreshErrorMessage != nil },
@@ -77,9 +73,6 @@ struct SourceFeedView: View {
     private func sourceCardLink(for item: CollectedItem) -> some View {
         NavigationLink(value: item.id) {
             FeedCardView(item: item)
-                .matchedTransitionSource(id: item.id, in: sourceItemZoomNamespace) { source in
-                    source.clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous))
-                }
         }
         .buttonStyle(.plain)
         .contextMenu {

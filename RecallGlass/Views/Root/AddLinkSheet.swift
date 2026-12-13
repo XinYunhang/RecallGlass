@@ -1,14 +1,11 @@
 import SwiftUI
 import SwiftData
-import UIKit
 
 struct AddLinkSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
     @State private var inputText = ""
-    @State private var clipboardRawText: String?
-    @State private var clipboardURL: URL?
     @State private var validationMessage: String?
     @State private var showingSessionSheet = false
 
@@ -18,10 +15,6 @@ struct AddLinkSheet: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
-                    if let url = clipboardURL, let raw = clipboardRawText {
-                        clipboardCard(url: url, rawText: raw)
-                    }
-
                     inputCard
 
                     primarySubmitButton
@@ -58,48 +51,7 @@ struct AddLinkSheet: View {
             .sheet(isPresented: $showingSessionSheet) {
                 PlatformSessionSheet()
             }
-            .onAppear {
-                detectClipboardLink()
-            }
         }
-    }
-
-    private func clipboardCard(url: URL, rawText: String) -> some View {
-        let platform = LinkSanitizer.classify(url)
-        return HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    PlatformBadge(platform: platform)
-                    Text("检测到剪贴板链接")
-                        .font(.subheadline.weight(.semibold))
-                }
-                Text(url.absoluteString)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
-
-            Spacer(minLength: 8)
-
-            Button("一键导入") {
-                submitImport(rawText)
-            }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(AppPalette.inkCapsuleText)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(AppPalette.inkCapsule, in: Capsule())
-        }
-        .padding(14)
-        .background(
-            AppPalette.cardSurface,
-            in: RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous)
-                .stroke(AppPalette.hairline, lineWidth: 1)
-        )
     }
 
     private var inputCard: some View {
@@ -108,13 +60,14 @@ struct AddLinkSheet: View {
                 Text("粘贴分享口令或网页链接")
                     .font(.subheadline.weight(.medium))
                 Spacer()
-                Button("粘贴") {
-                    if let str = UIPasteboard.general.string {
-                        inputText = str
+                PasteButton(payloadType: String.self) { strings in
+                    if let first = strings.first {
+                        inputText = first
                         validationMessage = nil
                     }
                 }
-                .font(.footnote.weight(.medium))
+                .buttonBorderShape(.capsule)
+                .controlSize(.small)
             }
 
             TextField(
@@ -155,17 +108,6 @@ struct AddLinkSheet: View {
         }
         .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         .opacity(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? 0.45 : 1)
-    }
-
-    private func detectClipboardLink() {
-        guard let str = UIPasteboard.general.string,
-              let url = LinkSanitizer.extractURL(from: str) else {
-            clipboardRawText = nil
-            clipboardURL = nil
-            return
-        }
-        clipboardRawText = str
-        clipboardURL = url
     }
 
     private func submitImport(_ raw: String) {

@@ -70,7 +70,9 @@ struct SourcesTabView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Text("分类")
                         .font(.title2.bold())
+                        .fixedSize(horizontal: true, vertical: false)
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: SourcePlatform.self) { platform in
