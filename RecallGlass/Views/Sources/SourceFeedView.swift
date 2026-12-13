@@ -5,7 +5,6 @@ import UIKit
 struct SourceFeedView: View {
     let platform: SourcePlatform
     let items: [CollectedItem]
-    let onTapAdd: () -> Void
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.openURL) private var openURL
@@ -49,27 +48,21 @@ struct SourceFeedView: View {
         }
         .background(DotGridBackground())
         .navigationTitle(platform.displayName)
-        .navigationBarTitleDisplayMode(.large)
+        .navigationBarTitleDisplayMode(.inline)
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .automatic),
             prompt: "在\(platform.displayName)中搜索"
         )
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(action: onTapAdd) {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel("新建收藏")
-            }
-        }
         .navigationDestination(for: UUID.self) { itemID in
-            if let item = items.first(where: { $0.id == itemID }) {
-                ItemDetailView(item: item)
-                    .navigationTransition(.zoom(sourceID: itemID, in: sourceItemZoomNamespace))
-            } else {
-                ContentUnavailableView("内容已删除", systemImage: "trash")
+            Group {
+                if let item = items.first(where: { $0.id == itemID }) {
+                    ItemDetailView(item: item)
+                } else {
+                    ContentUnavailableView("内容已删除", systemImage: "trash")
+                }
             }
+            .navigationTransition(.zoom(sourceID: itemID, in: sourceItemZoomNamespace))
         }
         .alert("刷新媒体失败", isPresented: Binding(
             get: { refreshErrorMessage != nil },

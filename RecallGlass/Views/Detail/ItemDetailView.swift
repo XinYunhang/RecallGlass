@@ -1,6 +1,11 @@
 import SwiftUI
 import SwiftData
 
+private struct LightboxRequest: Identifiable {
+    let id = UUID()
+    let index: Int
+}
+
 struct ItemDetailView: View {
     let item: CollectedItem
 
@@ -9,7 +14,7 @@ struct ItemDetailView: View {
     @Environment(\.openURL) private var openURL
 
     @State private var currentMediaIndex = 0
-    @State private var lightboxStartIndex: Int?
+    @State private var lightboxRequest: LightboxRequest?
     @State private var isBusy = false
     @State private var feedbackTitle = ""
     @State private var feedbackMessage: String?
@@ -47,7 +52,7 @@ struct ItemDetailView: View {
                         assets: assets,
                         currentIndex: $currentMediaIndex,
                         onSaveAsset: { saveMedia($0) },
-                        onOpenLightbox: { idx in lightboxStartIndex = idx }
+                        onOpenLightbox: { idx in lightboxRequest = LightboxRequest(index: idx) }
                     )
                 }
 
@@ -62,15 +67,11 @@ struct ItemDetailView: View {
             .padding(.bottom, 28)
         }
         .background(DotGridBackground())
-        .toolbar(.hidden, for: .tabBar)
         .navigationTitle(item.platform.displayName)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { detailToolbar(assets: assets) }
-        .fullScreenCover(isPresented: Binding(
-            get: { lightboxStartIndex != nil },
-            set: { if !$0 { lightboxStartIndex = nil } }
-        )) {
-            MediaLightboxView(assets: assets, initialIndex: lightboxStartIndex ?? currentMediaIndex)
+        .fullScreenCover(item: $lightboxRequest) { request in
+            MediaLightboxView(assets: assets, initialIndex: request.index)
         }
         .sensoryFeedback(.success, trigger: successTick)
         .sensoryFeedback(.error, trigger: errorTick)
@@ -163,9 +164,10 @@ struct ItemDetailView: View {
     }
 
     private func deleteItem() {
-        MediaStorageManager.shared.deleteMedia(for: item.id)
+        let itemID = item.id
+        dismiss()
+        MediaStorageManager.shared.deleteMedia(for: itemID)
         modelContext.delete(item)
         try? modelContext.save()
-        dismiss()
     }
 }

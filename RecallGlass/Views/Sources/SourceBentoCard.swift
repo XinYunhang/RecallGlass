@@ -46,6 +46,7 @@ struct SourceBentoCard: View {
             RoundedRectangle(cornerRadius: AppMetrics.bentoOuterRadius, style: .continuous)
                 .stroke(AppPalette.hairline, lineWidth: 1)
         )
+        .contentShape(RoundedRectangle(cornerRadius: AppMetrics.bentoOuterRadius, style: .continuous))
     }
 
     @ViewBuilder
@@ -91,6 +92,7 @@ struct SourceBentoCard: View {
             }
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
     }
 
     private func textFallbackTile(for item: CollectedItem) -> some View {

@@ -5,6 +5,7 @@ struct SourcesTabView: View {
     let onTapAdd: () -> Void
 
     @Namespace private var sourceCardZoomNamespace
+    @State private var path = NavigationPath()
 
     private let columns = [
         GridItem(.flexible(), spacing: 12),
@@ -35,7 +36,7 @@ struct SourcesTabView: View {
         let grouped = groupedByPlatform
         let platforms = activePlatforms
 
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 12) {
                     ImportProgressBanner()
@@ -64,21 +65,19 @@ struct SourcesTabView: View {
                 }
             }
             .background(DotGridBackground())
-            .navigationTitle("分类")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: onTapAdd) {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("新建收藏")
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("分类")
+                        .font(.title2.bold())
                 }
             }
+            .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: SourcePlatform.self) { platform in
                 let platformItems = items.filter { $0.platform == platform }
                 SourceFeedView(
                     platform: platform,
-                    items: platformItems,
-                    onTapAdd: onTapAdd
+                    items: platformItems
                 )
                 .navigationTransition(.zoom(sourceID: platform, in: sourceCardZoomNamespace))
             }

@@ -10,6 +10,7 @@ struct FeedTabView: View {
     @Environment(\.openURL) private var openURL
 
     @Namespace private var feedZoomNamespace
+    @State private var path = NavigationPath()
     @State private var searchText = ""
     @State private var refreshErrorMessage: String?
 
@@ -20,7 +21,7 @@ struct FeedTabView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             ScrollView {
                 VStack(spacing: 12) {
                     ImportProgressBanner()
@@ -45,27 +46,28 @@ struct FeedTabView: View {
                 }
             }
             .background(DotGridBackground())
-            .navigationTitle("Recall")
+            .navigationBarTitleDisplayMode(.inline)
             .searchable(
                 text: $searchText,
                 placement: .navigationBarDrawer(displayMode: .automatic),
                 prompt: "搜索收藏内容"
             )
             .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(action: onTapAdd) {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("新建收藏")
+                ToolbarItem(placement: .topBarLeading) {
+                    Text("Recall")
+                        .font(.title2.bold())
                 }
             }
+            .toolbar(.visible, for: .tabBar)
             .navigationDestination(for: UUID.self) { itemID in
-                if let item = items.first(where: { $0.id == itemID }) {
-                    ItemDetailView(item: item)
-                        .navigationTransition(.zoom(sourceID: itemID, in: feedZoomNamespace))
-                } else {
-                    ContentUnavailableView("内容已删除", systemImage: "trash")
+                Group {
+                    if let item = items.first(where: { $0.id == itemID }) {
+                        ItemDetailView(item: item)
+                    } else {
+                        ContentUnavailableView("内容已删除", systemImage: "trash")
+                    }
                 }
+                .navigationTransition(.zoom(sourceID: itemID, in: feedZoomNamespace))
             }
             .alert("刷新媒体失败", isPresented: Binding(
                 get: { refreshErrorMessage != nil },
@@ -130,7 +132,7 @@ struct FeedTabView: View {
         ContentUnavailableView {
             Label("还没有收藏内容", systemImage: "tray")
         } description: {
-            Text("点击右上角 + 粘贴链接，或通过系统分享菜单存入 Recall。")
+            Text("点击底部「添加」粘贴链接，或通过系统分享菜单存入 Recall。")
         } actions: {
             Button(action: onTapAdd) {
                 Text("新建收藏")

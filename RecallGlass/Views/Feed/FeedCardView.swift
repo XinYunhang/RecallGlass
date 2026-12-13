@@ -52,6 +52,7 @@ struct FeedCardView: View {
             RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous)
                 .stroke(AppPalette.hairline, lineWidth: 1)
         )
+        .contentShape(RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous))
     }
 
     private var coverView: some View {
@@ -77,6 +78,7 @@ struct FeedCardView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardInnerRadius, style: .continuous))
+            .contentShape(Rectangle())
     }
 
     @ViewBuilder
