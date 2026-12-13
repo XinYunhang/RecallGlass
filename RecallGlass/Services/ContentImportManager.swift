@@ -11,7 +11,6 @@ struct ImportProgressTask: Identifiable, Equatable {
 
     let id: UUID
     let rawInput: String
-    let folderID: UUID?
     let platform: SourcePlatform
     let urlDisplay: String
     var progress: Double
@@ -37,7 +36,6 @@ final class ContentImportManager {
 
     func startSilentImport(
         rawText: String,
-        folderID: UUID? = nil,
         modelContext: ModelContext
     ) {
         guard let url = LinkSanitizer.extractURL(from: rawText) else {
@@ -45,7 +43,6 @@ final class ContentImportManager {
             activeTasks.insert(ImportProgressTask(
                 id: taskID,
                 rawInput: rawText,
-                folderID: folderID,
                 platform: .web,
                 urlDisplay: rawText,
                 progress: 1.0,
@@ -60,7 +57,6 @@ final class ContentImportManager {
         let task = ImportProgressTask(
             id: taskID,
             rawInput: rawText,
-            folderID: folderID,
             platform: platform,
             urlDisplay: url.absoluteString,
             progress: 0.12,
@@ -70,7 +66,7 @@ final class ContentImportManager {
         activeTasks.insert(task, at: 0)
 
         Task {
-            await executeTask(taskID: taskID, url: url, platform: platform, folderID: folderID, modelContext: modelContext)
+            await executeTask(taskID: taskID, url: url, platform: platform, modelContext: modelContext)
         }
     }
 
@@ -81,14 +77,13 @@ final class ContentImportManager {
     func retryTask(id: UUID, modelContext: ModelContext) {
         guard let existing = activeTasks.first(where: { $0.id == id }) else { return }
         dismissTask(id: id)
-        startSilentImport(rawText: existing.rawInput, folderID: existing.folderID, modelContext: modelContext)
+        startSilentImport(rawText: existing.rawInput, modelContext: modelContext)
     }
 
     private func executeTask(
         taskID: UUID,
         url: URL,
         platform: SourcePlatform,
-        folderID: UUID?,
         modelContext: ModelContext
     ) async {
         do {
@@ -101,12 +96,12 @@ final class ContentImportManager {
                 self.updateTask(id: taskID, progress: mapped, stageText: "正在归档本地高清媒体...")
             }
 
-            let item = buildCollectedItem(from: post, itemID: itemID, folderID: folderID, archived: archived)
+            let item = buildCollectedItem(from: post, itemID: itemID, archived: archived)
             modelContext.insert(item)
             try modelContext.save()
 
-            updateTask(id: taskID, progress: 1.0, stageText: "已收入私人收藏夹", state: .completed)
-            try? await Task.sleep(nanoseconds: 2_200_000_000)
+            updateTask(id: taskID, progress: 1.0, stageText: "已收入本地收藏", state: .completed)
+            try? await Task.sleep(for: .seconds(2))
             dismissTask(id: taskID)
         } catch {
             let msg = error.localizedDescription
@@ -130,7 +125,6 @@ final class ContentImportManager {
     @discardableResult
     func importFromRawInput(
         _ rawText: String,
-        folderID: UUID? = nil,
         modelContext: ModelContext
     ) async throws -> CollectedItem {
         guard let url = LinkSanitizer.extractURL(from: rawText) else {
@@ -152,7 +146,7 @@ final class ContentImportManager {
         statusMessage = "正在本地归档高清媒体与封面..."
         let archived = await MediaStorageManager.shared.archiveMedia(for: post, itemID: itemID)
 
-        let item = buildCollectedItem(from: post, itemID: itemID, folderID: folderID, archived: archived)
+        let item = buildCollectedItem(from: post, itemID: itemID, archived: archived)
         modelContext.insert(item)
         try modelContext.save()
         return item
@@ -205,7 +199,7 @@ final class ContentImportManager {
 
         for entry in entries {
             let raw = entry.rawInput.isEmpty ? entry.extractedURL : entry.rawInput
-            startSilentImport(rawText: raw, folderID: nil, modelContext: modelContext)
+            startSilentImport(rawText: raw, modelContext: modelContext)
         }
         return entries.count
     }
@@ -225,7 +219,11 @@ final class ContentImportManager {
         case .coolapk:
             return try await CoolApkExtractor().extract(from: url)
         case .heybox:
-            return try await CommunityWebExtractor.shared.extract(url: url, platform: .heybox, sourceURL: url.absoluteString)
+            return try await CommunityWebExtractor.shared.extract(
+                url: url,
+                platform: .heybox,
+                sourceURL: url.absoluteString
+            )
         case .web:
             return try await webExtractor.extract(from: url)
         }
@@ -234,7 +232,6 @@ final class ContentImportManager {
     private func buildCollectedItem(
         from post: ExtractedPost,
         itemID: UUID,
-        folderID: UUID?,
         archived: MediaArchiveResult
     ) -> CollectedItem {
         CollectedItem(
@@ -257,16 +254,11 @@ final class ContentImportManager {
             bgmAuthor: post.bgmAuthor,
             bgmLocalPath: archived.bgmLocalPath,
             bgmRemoteURL: post.bgmURL,
-            folderID: folderID,
-            personalNote: "",
-            isPinned: false,
-            isFavorite: false,
             extractionSource: post.extractionSource,
             createdAt: Date(),
             publishedAt: post.publishedAt,
             mediaItems: archived.mediaItems,
             hashtags: post.hashtags,
-            highlights: [],
             quotedPost: post.quotedPost
         )
     }

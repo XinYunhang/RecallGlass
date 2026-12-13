@@ -10,26 +10,20 @@ struct RecallGlassApp: App {
     let modelContainer: ModelContainer
 
     init() {
-        WiredTransferManager.shared.ensureDirectoriesExist()
-        let schema = Schema([
-            CollectedItem.self,
-            CollectionFolder.self
-        ])
-        let dbURL = AppGroupConfig.databaseURL
+        let schema = Schema([CollectedItem.self])
         let config = ModelConfiguration(
-            "RecallGlass",
+            "RecallGlassV2",
             schema: schema,
-            url: dbURL,
+            url: AppGroupConfig.databaseURL,
             allowsSave: true,
             cloudKitDatabase: .none
         )
         do {
             self.modelContainer = try ModelContainer(for: schema, configurations: [config])
         } catch {
-            // Fallback to default SwiftData container if App Group path cannot be opened
-            let fallbackConfig = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
+            let fallback = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
             do {
-                self.modelContainer = try ModelContainer(for: schema, configurations: [fallbackConfig])
+                self.modelContainer = try ModelContainer(for: schema, configurations: [fallback])
             } catch {
                 fatalError("无法初始化数据库: \(error)")
             }
@@ -38,7 +32,7 @@ struct RecallGlassApp: App {
 
     var body: some Scene {
         WindowGroup {
-            HomeFeedView()
+            RootTabView()
                 .onOpenURL { url in
                     if url.scheme?.lowercased() == AppGroupConfig.urlScheme {
                         NotificationCenter.default.post(name: .recallProcessPendingQueue, object: nil)

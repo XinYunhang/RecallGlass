@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-struct DouyinSessionSheet: View {
+struct PlatformSessionSheet: View {
     enum SessionSite: String, CaseIterable, Identifiable {
         case douyin = "抖音"
         case xiaohongshu = "小红书"
@@ -37,18 +37,19 @@ struct DouyinSessionSheet: View {
 
                 HStack(spacing: 8) {
                     Image(systemName: "info.circle.fill")
-                        .foregroundStyle(.cyan)
-                    Text("若遇验证或需要登录后才能查看的帖子，可在此登录一次，Cookie 会自动与各平台解析器共享。")
+                        .foregroundStyle(.secondary)
+                    Text("若遇验证或需要登录后查看的帖子，可在此登录一次，Cookie 会自动与各平台解析器共享。")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemGroupedBackground))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(AppPalette.subtleSurface)
 
                 PlatformSessionWebView(url: selectedSite.homeURL)
             }
-            .navigationTitle("平台网页会话")
+            .navigationTitle("平台网页登录")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

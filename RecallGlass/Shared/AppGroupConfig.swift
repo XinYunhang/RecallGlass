@@ -37,7 +37,7 @@ enum AppGroupConfig {
     static var databaseURL: URL {
         let dir = containerURL.appendingPathComponent("Database", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("RecallGlass.store")
+        return dir.appendingPathComponent("RecallGlassV2.store")
     }
 
     static var mediaRootURL: URL {

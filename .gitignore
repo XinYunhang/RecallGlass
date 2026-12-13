@@ -16,3 +16,6 @@ _ipa/
 xcuserdata/
 *.moved-aside
 .swiftpm/
+
+# Local design previews
+docs/previews/
