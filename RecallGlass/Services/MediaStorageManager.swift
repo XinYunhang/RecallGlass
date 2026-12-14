@@ -1,10 +1,39 @@
 import Foundation
+import UIKit
+import AVFoundation
+import PhotosUI
+import CoreTransferable
+import UniformTypeIdentifiers
 
 struct MediaArchiveResult {
     var avatarLocalPath: String?
     var coverLocalPath: String?
     var bgmLocalPath: String?
     var mediaItems: [MediaAsset]
+}
+
+struct DraftMediaAttachment: Identifiable {
+    let id = UUID()
+    let isVideo: Bool
+    let imageData: Data?
+    let videoTempURL: URL?
+    let previewImage: UIImage?
+}
+
+struct PickedVideoFile: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { file in
+            SentTransferredFile(file.url)
+        } importing: { received in
+            let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
+            let dest = FileManager.default.temporaryDirectory
+                .appendingPathComponent("recall_pick_\(UUID().uuidString).\(ext)")
+            try FileManager.default.copyItem(at: received.file, to: dest)
+            return Self(url: dest)
+        }
+    }
 }
 
 final class MediaStorageManager {
@@ -133,6 +162,186 @@ final class MediaStorageManager {
     func deleteMedia(for itemID: UUID) {
         let dir = AppGroupConfig.mediaRootURL.appendingPathComponent(itemID.uuidString, isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
+    }
+
+    func saveSupplementImage(
+        data: Data,
+        itemID: UUID,
+        supplementID: UUID,
+        index: Int
+    ) -> MediaAsset? {
+        let itemDir = AppGroupConfig.mediaRootURL.appendingPathComponent(itemID.uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
+
+        let ext = detectExtension(
+            data: data,
+            mimeType: nil,
+            url: URL(fileURLWithPath: "img.jpg"),
+            fallback: "jpg"
+        )
+        let filename = "supp_\(supplementID.uuidString)_\(index).\(ext)"
+        let fileURL = itemDir.appendingPathComponent(filename)
+        do {
+            try data.write(to: fileURL, options: .atomic)
+        } catch {
+            return nil
+        }
+
+        var width: Int?
+        var height: Int?
+        if let image = UIImage(data: data) {
+            if let cg = image.cgImage {
+                width = cg.width
+                height = cg.height
+            } else {
+                width = Int((image.size.width * image.scale).rounded())
+                height = Int((image.size.height * image.scale).rounded())
+            }
+        }
+
+        return MediaAsset(
+            kind: .staticImage,
+            localImagePath: "\(itemID.uuidString)/\(filename)",
+            width: width,
+            height: height
+        )
+    }
+
+    func saveSupplementVideo(
+        tempFileURL: URL,
+        itemID: UUID,
+        supplementID: UUID,
+        index: Int
+    ) async -> MediaAsset? {
+        let itemDir = AppGroupConfig.mediaRootURL.appendingPathComponent(itemID.uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: itemDir, withIntermediateDirectories: true)
+
+        let rawExt = tempFileURL.pathExtension.lowercased()
+        let ext = rawExt.isEmpty ? "mp4" : rawExt
+        let filename = "supp_\(supplementID.uuidString)_\(index).\(ext)"
+        let destURL = itemDir.appendingPathComponent(filename)
+        try? FileManager.default.removeItem(at: destURL)
+        do {
+            try FileManager.default.copyItem(at: tempFileURL, to: destURL)
+        } catch {
+            return nil
+        }
+
+        let avAsset = AVURLAsset(url: destURL)
+        var duration: Double?
+        if let loadedDur = try? await avAsset.load(.duration), loadedDur.seconds.isFinite, loadedDur.seconds > 0 {
+            duration = loadedDur.seconds
+        }
+
+        var width: Int?
+        var height: Int?
+        if let track = (try? await avAsset.loadTracks(withMediaType: .video))?.first,
+           let naturalSize = try? await track.load(.naturalSize),
+           let transform = try? await track.load(.preferredTransform) {
+            let transformed = naturalSize.applying(transform)
+            width = max(Int(abs(transformed.width).rounded()), 1)
+            height = max(Int(abs(transformed.height).rounded()), 1)
+        }
+
+        var thumbRelPath: String?
+        let generator = AVAssetImageGenerator(asset: avAsset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 960, height: 960)
+        if let cgImage = try? await generator.image(at: .zero).image,
+           let jpegData = UIImage(cgImage: cgImage).jpegData(compressionQuality: 0.85) {
+            let thumbName = "supp_\(supplementID.uuidString)_\(index)_thumb.jpg"
+            let thumbURL = itemDir.appendingPathComponent(thumbName)
+            if (try? jpegData.write(to: thumbURL, options: .atomic)) != nil {
+                thumbRelPath = "\(itemID.uuidString)/\(thumbName)"
+            }
+        }
+
+        return MediaAsset(
+            kind: .video,
+            localImagePath: thumbRelPath,
+            localVideoPath: "\(itemID.uuidString)/\(filename)",
+            width: width,
+            height: height,
+            duration: duration
+        )
+    }
+
+    func deleteSupplementMedia(_ supplement: PostSupplement) {
+        for asset in supplement.mediaAssets {
+            if let imgRel = asset.localImagePath, !imgRel.isEmpty {
+                let imgURL = AppGroupConfig.mediaRootURL.appendingPathComponent(imgRel)
+                try? FileManager.default.removeItem(at: imgURL)
+            }
+            if let vidRel = asset.localVideoPath, !vidRel.isEmpty {
+                let vidURL = AppGroupConfig.mediaRootURL.appendingPathComponent(vidRel)
+                try? FileManager.default.removeItem(at: vidURL)
+            }
+        }
+    }
+
+    func loadSupplementDrafts(from items: [PhotosPickerItem]) async -> [DraftMediaAttachment] {
+        var loaded: [DraftMediaAttachment] = []
+        for item in items {
+            if let video = try? await item.loadTransferable(type: PickedVideoFile.self) {
+                let thumb = await generateVideoThumbnail(url: video.url)
+                loaded.append(
+                    DraftMediaAttachment(isVideo: true, imageData: nil, videoTempURL: video.url, previewImage: thumb)
+                )
+            } else if let data = try? await item.loadTransferable(type: Data.self) {
+                loaded.append(
+                    DraftMediaAttachment(isVideo: false, imageData: data, videoTempURL: nil, previewImage: UIImage(data: data))
+                )
+            }
+        }
+        return loaded
+    }
+
+    func persistSupplementDrafts(
+        _ drafts: [DraftMediaAttachment],
+        itemID: UUID,
+        supplementID: UUID
+    ) async -> [MediaAsset] {
+        var saved: [MediaAsset] = []
+        for (idx, att) in drafts.enumerated() {
+            if att.isVideo, let tempURL = att.videoTempURL {
+                if let asset = await saveSupplementVideo(
+                    tempFileURL: tempURL,
+                    itemID: itemID,
+                    supplementID: supplementID,
+                    index: idx
+                ) {
+                    saved.append(asset)
+                }
+                try? FileManager.default.removeItem(at: tempURL)
+            } else if let data = att.imageData,
+                      let asset = saveSupplementImage(
+                        data: data,
+                        itemID: itemID,
+                        supplementID: supplementID,
+                        index: idx
+                      ) {
+                saved.append(asset)
+            }
+        }
+        return saved
+    }
+
+    func cleanupDraftVideos(_ drafts: [DraftMediaAttachment]) {
+        for att in drafts {
+            if let url = att.videoTempURL {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    private func generateVideoThumbnail(url: URL) async -> UIImage? {
+        let gen = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        gen.appliesPreferredTrackTransform = true
+        gen.maximumSize = CGSize(width: 240, height: 240)
+        if let cg = try? await gen.image(at: .zero).image {
+            return UIImage(cgImage: cg)
+        }
+        return nil
     }
 
     func totalCacheSizeBytes() -> Int64 {

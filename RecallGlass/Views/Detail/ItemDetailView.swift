@@ -3,6 +3,7 @@ import SwiftData
 
 private struct LightboxRequest: Identifiable {
     let id = UUID()
+    let assets: [MediaAsset]
     let index: Int
 }
 
@@ -15,6 +16,7 @@ struct ItemDetailView: View {
 
     @State private var currentMediaIndex = 0
     @State private var lightboxRequest: LightboxRequest?
+    @State private var showingAddSupplement = false
     @State private var isBusy = false
     @State private var feedbackTitle = ""
     @State private var feedbackMessage: String?
@@ -56,7 +58,7 @@ struct ItemDetailView: View {
                         onSaveAsset: { saveMedia($0) },
                         onOpenLightbox: { idx in
                             guard isViewActive else { return }
-                            lightboxRequest = LightboxRequest(index: idx)
+                            lightboxRequest = LightboxRequest(assets: assets, index: idx)
                         }
                     )
                 }
@@ -65,6 +67,16 @@ struct ItemDetailView: View {
                     item: item,
                     openableURL: openableURL,
                     onOpenOriginal: { openURL($0) }
+                )
+
+                ItemSupplementsSection(
+                    supplements: item.supplements,
+                    onTapAdd: { showingAddSupplement = true },
+                    onOpenMedia: { mediaList, idx in
+                        guard isViewActive else { return }
+                        lightboxRequest = LightboxRequest(assets: mediaList, index: idx)
+                    },
+                    onDelete: { deleteSupplement($0) }
                 )
             }
             .padding(.horizontal, 14)
@@ -77,7 +89,12 @@ struct ItemDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { detailToolbar(assets: assets) }
         .fullScreenCover(item: $lightboxRequest) { request in
-            MediaLightboxView(assets: assets, initialIndex: request.index)
+            MediaLightboxView(assets: request.assets, initialIndex: request.index)
+        }
+        .sheet(isPresented: $showingAddSupplement) {
+            AddSupplementSheet(itemID: item.id) { newSupplement in
+                addSupplement(newSupplement)
+            }
         }
         .sensoryFeedback(.success, trigger: successTick)
         .sensoryFeedback(.error, trigger: errorTick)
@@ -180,6 +197,21 @@ struct ItemDetailView: View {
     private func deleteItem() {
         pendingDeleteOnDisappear = true
         dismiss()
+    }
+
+    private func addSupplement(_ supplement: PostSupplement) {
+        var updated = item.supplements
+        updated.append(supplement)
+        item.supplements = updated
+        try? modelContext.save()
+    }
+
+    private func deleteSupplement(_ supplement: PostSupplement) {
+        MediaStorageManager.shared.deleteSupplementMedia(supplement)
+        var updated = item.supplements
+        updated.removeAll { $0.id == supplement.id }
+        item.supplements = updated
+        try? modelContext.save()
     }
 
     private func performPendingDeleteIfNeeded() {

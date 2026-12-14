@@ -34,6 +34,7 @@ final class CollectedItem {
     var mediaItemsData: Data
     var hashtagsData: Data
     var quotedPostData: Data?
+    var supplementsData: Data = Data()
 
     init(
         id: UUID = UUID(),
@@ -60,7 +61,8 @@ final class CollectedItem {
         publishedAt: Date? = nil,
         mediaItems: [MediaAsset] = [],
         hashtags: [String] = [],
-        quotedPost: QuotedPost? = nil
+        quotedPost: QuotedPost? = nil,
+        supplements: [PostSupplement] = []
     ) {
         self.id = id
         self.sourceURL = sourceURL
@@ -87,6 +89,7 @@ final class CollectedItem {
         self.mediaItemsData = (try? JSONEncoder().encode(mediaItems)) ?? Data()
         self.hashtagsData = (try? JSONEncoder().encode(hashtags)) ?? Data()
         self.quotedPostData = quotedPost.flatMap { try? JSONEncoder().encode($0) }
+        self.supplementsData = (try? JSONEncoder().encode(supplements)) ?? Data()
     }
 
     var platform: SourcePlatform {
@@ -112,6 +115,11 @@ final class CollectedItem {
         set {
             quotedPostData = newValue.flatMap { try? JSONEncoder().encode($0) }
         }
+    }
+
+    var supplements: [PostSupplement] {
+        get { (try? JSONDecoder().decode([PostSupplement].self, from: supplementsData)) ?? [] }
+        set { supplementsData = (try? JSONEncoder().encode(newValue)) ?? Data() }
     }
 
     var coverAspectRatio: CGFloat {
@@ -143,6 +151,11 @@ final class CollectedItem {
         if authorHandle.lowercased().contains(q) { return true }
         if platform.displayName.lowercased().contains(q) { return true }
         if hashtags.contains(where: { $0.lowercased().contains(q) }) { return true }
+        if supplements.contains(where: {
+            $0.text.lowercased().contains(q) || ($0.linkURL?.lowercased().contains(q) ?? false)
+        }) {
+            return true
+        }
         return false
     }
 }
