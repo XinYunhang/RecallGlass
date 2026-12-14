@@ -4,6 +4,7 @@ struct DetailMetadataCard: View {
     let item: CollectedItem
     let openableURL: URL?
     let onOpenOriginal: (URL) -> Void
+    let onEditTags: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -25,18 +26,30 @@ struct DetailMetadataCard: View {
                 quotedPostBlock(quoted)
             }
 
-            if !item.hashtags.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(item.hashtags, id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 5)
-                                .background(AppPalette.subtleSurface, in: Capsule())
-                        }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(item.hashtags, id: \.self) { tag in
+                        Text("#\(tag)")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(AppPalette.subtleSurface, in: Capsule())
                     }
+
+                    Button(action: onEditTags) {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text("标签")
+                                .font(.caption.weight(.medium))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(AppPalette.subtleSurface, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 

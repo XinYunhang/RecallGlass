@@ -2,30 +2,30 @@ import SwiftUI
 import UIKit
 
 enum AppPalette {
-    /// Global primary ink accent (#18181B in light, warm alabaster in dark)
+    /// Global primary ink accent (#18181B in light, crisp white in dark)
     static let inkAccent = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.957, green: 0.953, blue: 0.941, alpha: 1.0) // #F4F3F0
+            ? UIColor(red: 0.969, green: 0.969, blue: 0.976, alpha: 1.0) // #F7F7F9
             : UIColor(red: 0.094, green: 0.094, blue: 0.106, alpha: 1.0) // #18181B
     })
 
-    /// Warm paper canvas (#F7F5F0 in light, matte obsidian in dark)
+    /// Pure default white canvas (#FFFFFF in light, deep neutral black in dark)
     static let canvas = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.067, green: 0.067, blue: 0.075, alpha: 1.0) // #111113
-            : UIColor(red: 0.969, green: 0.961, blue: 0.941, alpha: 1.0) // #F7F5F0
+            ? UIColor(red: 0.055, green: 0.055, blue: 0.063, alpha: 1.0) // #0E0E10
+            : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)       // #FFFFFF
     })
 
     static let cardSurface = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.106, green: 0.106, blue: 0.118, alpha: 1.0) // #1B1B1E
+            ? UIColor(red: 0.102, green: 0.102, blue: 0.114, alpha: 1.0) // #1A1A1D
             : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)       // #FFFFFF
     })
 
     static let subtleSurface = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.145, green: 0.145, blue: 0.161, alpha: 1.0) // #252529
-            : UIColor(red: 0.941, green: 0.929, blue: 0.902, alpha: 1.0) // #F0EDE6
+            : UIColor(red: 0.957, green: 0.957, blue: 0.961, alpha: 1.0) // #F4F4F5
     })
 
     static let hairline = Color(uiColor: UIColor { traits in
@@ -37,7 +37,7 @@ enum AppPalette {
     static let innerHighlight = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor.white.withAlphaComponent(0.08)
-            : UIColor.white.withAlphaComponent(0.88)
+            : UIColor.white.withAlphaComponent(0.92)
     })
 
     static let inkCapsule = inkAccent
@@ -56,7 +56,7 @@ enum AppPalette {
             case ...0:
                 return dark
                     ? UIColor(red: 0.145, green: 0.149, blue: 0.161, alpha: 1.0)
-                    : UIColor(red: 0.922, green: 0.914, blue: 0.890, alpha: 1.0) // #EBE9E3
+                    : UIColor(red: 0.945, green: 0.945, blue: 0.953, alpha: 1.0) // #F1F1F3
             case 1:
                 return dark
                     ? UIColor(red: 0.137, green: 0.239, blue: 0.184, alpha: 1.0)
@@ -124,36 +124,10 @@ enum AppMetrics {
     static let cardInnerRadius: CGFloat = cardOuterRadius - cardPadding
 }
 
-private enum DotGridTileCache {
-    static let lightTile: UIImage = makeTile(
-        dotColor: UIColor(red: 0.094, green: 0.094, blue: 0.106, alpha: 0.075)
-    )
-    static let darkTile: UIImage = makeTile(
-        dotColor: UIColor.white.withAlphaComponent(0.06)
-    )
-
-    private static func makeTile(dotColor: UIColor) -> UIImage {
-        let size = CGSize(width: 20, height: 20)
-        let renderer = UIGraphicsImageRenderer(size: size)
-        return renderer.image { ctx in
-            dotColor.setFill()
-            ctx.cgContext.fillEllipse(in: CGRect(x: 9.3, y: 9.3, width: 1.4, height: 1.4))
-        }
-    }
-}
-
 struct DotGridBackground: View {
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        ZStack {
-            AppPalette.canvas
-                .ignoresSafeArea()
-
-            Image(uiImage: colorScheme == .dark ? DotGridTileCache.darkTile : DotGridTileCache.lightTile)
-                .resizable(resizingMode: .tile)
-                .ignoresSafeArea()
-        }
+        AppPalette.canvas
+            .ignoresSafeArea()
     }
 }
 

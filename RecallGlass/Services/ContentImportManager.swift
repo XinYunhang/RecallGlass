@@ -177,7 +177,6 @@ final class ContentImportManager {
 
         if !post.bodyText.isEmpty { item.bodyText = post.bodyText }
         if !post.title.isEmpty { item.title = post.title }
-        if !post.hashtags.isEmpty { item.hashtags = post.hashtags }
         if !post.authorName.isEmpty { item.authorName = post.authorName }
         item.authorAvatarLocalPath = archived.avatarLocalPath ?? item.authorAvatarLocalPath
         item.authorAvatarRemoteURL = post.authorAvatarURL ?? item.authorAvatarRemoteURL
@@ -260,7 +259,7 @@ final class ContentImportManager {
             createdAt: Date(),
             publishedAt: post.publishedAt,
             mediaItems: archived.mediaItems,
-            hashtags: post.hashtags,
+            hashtags: [],
             quotedPost: post.quotedPost
         )
     }

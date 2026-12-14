@@ -17,6 +17,7 @@ struct ItemDetailView: View {
     @State private var currentMediaIndex = 0
     @State private var lightboxRequest: LightboxRequest?
     @State private var showingAddSupplement = false
+    @State private var showingTagEditor = false
     @State private var isBusy = false
     @State private var feedbackTitle = ""
     @State private var feedbackMessage: String?
@@ -66,7 +67,8 @@ struct ItemDetailView: View {
                 DetailMetadataCard(
                     item: item,
                     openableURL: openableURL,
-                    onOpenOriginal: { openURL($0) }
+                    onOpenOriginal: { openURL($0) },
+                    onEditTags: { showingTagEditor = true }
                 )
 
                 ItemSupplementsSection(
@@ -95,6 +97,9 @@ struct ItemDetailView: View {
             AddSupplementSheet(itemID: item.id) { newSupplement in
                 addSupplement(newSupplement)
             }
+        }
+        .sheet(isPresented: $showingTagEditor) {
+            TagEditorSheet(item: item)
         }
         .sensoryFeedback(.success, trigger: successTick)
         .sensoryFeedback(.error, trigger: errorTick)

@@ -4,7 +4,6 @@ struct SidebarDrawerView: View {
     let items: [CollectedItem]
     @Binding var activeFilter: FeedFilter
     let onClose: () -> Void
-    let onRandomWalk: () -> Void
     let onOpenSettings: () -> Void
 
     private var platformCounts: [(platform: SourcePlatform, count: Int)] {
@@ -17,7 +16,7 @@ struct SidebarDrawerView: View {
             .sorted { $0.1 > $1.1 }
     }
 
-    private var tagCounts: [(tag: String, count: Int)] {
+    private var manualTagCounts: [(tag: String, count: Int)] {
         var displayMap: [String: String] = [:]
         var counts: [String: Int] = [:]
         for item in items {
@@ -38,46 +37,28 @@ struct SidebarDrawerView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            Color.black.opacity(0.30)
-                .ignoresSafeArea()
-                .onTapGesture(perform: onClose)
-
-            drawerPanel
-                .containerRelativeFrame(.horizontal) { width, _ in
-                    min(width * 0.78, 336)
-                }
-                .transition(.move(edge: .leading))
-                .gesture(
-                    DragGesture(minimumDistance: 28)
-                        .onEnded { value in
-                            if value.translation.width < -48 {
-                                onClose()
-                            }
-                        }
-                )
-        }
-    }
-
-    private var drawerPanel: some View {
         VStack(spacing: 0) {
             topHeader
                 .padding(.horizontal, 18)
                 .padding(.top, 14)
-                .padding(.bottom, 10)
+                .padding(.bottom, 12)
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 20) {
                     ActivityHeatmapView(items: items)
 
-                    primarySection
-
-                    if !platformCounts.isEmpty {
-                        platformsSection
+                    drawerRow(
+                        icon: "square.grid.2x2",
+                        title: "全部收藏",
+                        count: items.count,
+                        isSelected: activeFilter == .all
+                    ) {
+                        activeFilter = .all
+                        onClose()
                     }
 
-                    if !tagCounts.isEmpty {
-                        tagsSection
+                    if !platformCounts.isEmpty || !manualTagCounts.isEmpty {
+                        unifiedTagsSection
                     }
                 }
                 .padding(.horizontal, 18)
@@ -86,13 +67,14 @@ struct SidebarDrawerView: View {
         }
         .frame(maxHeight: .infinity)
         .background(AppPalette.canvas.ignoresSafeArea())
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(AppPalette.hairline)
-                .frame(width: 0.5)
-                .ignoresSafeArea()
-        }
-        .shadow(color: .black.opacity(0.14), radius: 20, x: 6, y: 0)
+        .gesture(
+            DragGesture(minimumDistance: 24)
+                .onEnded { value in
+                    if value.translation.width < -42 {
+                        onClose()
+                    }
+                }
+        )
     }
 
     private var topHeader: some View {
@@ -109,9 +91,7 @@ struct SidebarDrawerView: View {
 
             Spacer()
 
-            Button {
-                onOpenSettings()
-            } label: {
+            Button(action: onOpenSettings) {
                 Image(systemName: "gearshape")
                     .font(.body.weight(.medium))
                     .foregroundStyle(.secondary)
@@ -123,34 +103,9 @@ struct SidebarDrawerView: View {
         }
     }
 
-    private var primarySection: some View {
-        VStack(spacing: 4) {
-            drawerRow(
-                icon: "square.grid.2x2",
-                title: "全部收藏",
-                count: items.count,
-                isSelected: activeFilter == .all
-            ) {
-                activeFilter = .all
-                onClose()
-            }
-
-            drawerRow(
-                icon: "shuffle",
-                title: "随机漫步",
-                count: nil,
-                isSelected: false
-            ) {
-                onRandomWalk()
-            }
-            .disabled(items.isEmpty)
-            .opacity(items.isEmpty ? 0.45 : 1)
-        }
-    }
-
-    private var platformsSection: some View {
+    private var unifiedTagsSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("来源平台")
+            Text("标签")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, 8)
@@ -168,19 +123,8 @@ struct SidebarDrawerView: View {
                         onClose()
                     }
                 }
-            }
-        }
-    }
 
-    private var tagsSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("标签")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 8)
-
-            VStack(spacing: 2) {
-                ForEach(tagCounts, id: \.tag) { entry in
+                ForEach(manualTagCounts, id: \.tag) { entry in
                     drawerRow(
                         icon: "number",
                         title: entry.tag,

@@ -14,41 +14,40 @@ struct RootStageView: View {
     @State private var isComposerOpen = false
     @State private var showingSettings = false
 
+    private let drawerWidth: CGFloat = 296
+
     private var isAtRootStage: Bool {
         path.isEmpty && !isDrawerOpen && !isComposerOpen
     }
 
     var body: some View {
-        ZStack {
-            MainFeedStageView(
-                items: items,
-                path: $path,
-                activeFilter: $activeFilter,
-                onOpenDrawer: openDrawer,
-                onOpenComposer: openComposer
-            )
-
-            if isAtRootStage {
-                leftEdgeSwipeZone
-                floatingAddButton
-            }
-
+        ZStack(alignment: .leading) {
             if isDrawerOpen {
                 SidebarDrawerView(
                     items: items,
                     activeFilter: $activeFilter,
                     onClose: closeDrawer,
-                    onRandomWalk: triggerRandomWalk,
                     onOpenSettings: openSettingsFromDrawer
                 )
-                .zIndex(10)
+                .frame(width: drawerWidth)
+                .transition(.offset(x: -44))
             }
+
+            mainStageLayer
+                .offset(x: isDrawerOpen ? drawerWidth : 0)
+                .shadow(
+                    color: .black.opacity(isDrawerOpen ? 0.14 : 0),
+                    radius: isDrawerOpen ? 18 : 0,
+                    x: -6,
+                    y: 0
+                )
 
             if isComposerOpen {
                 KeyboardFloatingComposer(onDismiss: closeComposer)
                     .zIndex(20)
             }
         }
+        .background(AppPalette.canvas.ignoresSafeArea())
         .sheet(isPresented: $showingSettings) {
             SettingsSheet(items: items)
         }
@@ -66,6 +65,40 @@ struct RootStageView: View {
                 _ = await ContentImportManager.shared.processPendingShareQueue(modelContext: modelContext)
             }
         }
+    }
+
+    private var mainStageLayer: some View {
+        ZStack {
+            MainFeedStageView(
+                items: items,
+                path: $path,
+                activeFilter: $activeFilter,
+                onOpenDrawer: openDrawer,
+                onOpenComposer: openComposer
+            )
+
+            if isAtRootStage {
+                leftEdgeSwipeZone
+                floatingAddCapsule
+            }
+
+            if isDrawerOpen {
+                Color.black.opacity(0.18)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: closeDrawer)
+                    .gesture(
+                        DragGesture(minimumDistance: 20)
+                            .onEnded { value in
+                                if value.translation.width < -36 {
+                                    closeDrawer()
+                                }
+                            }
+                    )
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(AppPalette.canvas.ignoresSafeArea())
     }
 
     private var leftEdgeSwipeZone: some View {
@@ -86,31 +119,43 @@ struct RootStageView: View {
         .ignoresSafeArea()
     }
 
-    private var floatingAddButton: some View {
+    private var floatingAddCapsule: some View {
         VStack {
             Spacer()
             Button(action: openComposer) {
-                Image(systemName: "plus")
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(AppPalette.inkAccent)
-                    .frame(width: 56, height: 56)
-                    .glassEffect(.regular.interactive(), in: Circle())
-                    .shadow(color: .black.opacity(0.12), radius: 14, y: 6)
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .semibold))
+                    Text("添加")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(AppPalette.inkAccent)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 13)
+                .background(AppPalette.cardSurface.opacity(0.01), in: Capsule())
+                .glassEffect(.regular.interactive(), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .stroke(AppPalette.hairline, lineWidth: 0.75)
+                )
+                .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
+                .contentShape(Capsule())
             }
             .buttonStyle(CardPressButtonStyle())
+            .contentShape(Capsule())
             .accessibilityLabel("新建收藏")
             .padding(.bottom, 16)
         }
     }
 
     private func openDrawer() {
-        withAnimation(.spring(response: 0.30, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             isDrawerOpen = true
         }
     }
 
     private func closeDrawer() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
             isDrawerOpen = false
         }
     }
@@ -130,11 +175,5 @@ struct RootStageView: View {
     private func openSettingsFromDrawer() {
         closeDrawer()
         showingSettings = true
-    }
-
-    private func triggerRandomWalk() {
-        guard let randomItem = items.randomElement() else { return }
-        closeDrawer()
-        path.append(randomItem.id)
     }
 }

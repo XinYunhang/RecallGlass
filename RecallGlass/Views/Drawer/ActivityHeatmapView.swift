@@ -14,12 +14,12 @@ struct ActivityHeatmapView: View {
     private let columnsCount = 12
     private let rowsCount = 7
 
-    private var stats: (total: Int, sourcesAndTags: Int, activeDays: Int) {
+    private var stats: (total: Int, tags: Int, activeDays: Int) {
         let calendar = Calendar.current
         let platforms = Set(items.map(\.platform))
-        let tags = Set(items.flatMap { $0.hashtags.map { $0.lowercased() } })
+        let manualTags = Set(items.flatMap { $0.hashtags.map { $0.lowercased() } })
         let days = Set(items.map { calendar.startOfDay(for: $0.createdAt) })
-        return (items.count, platforms.count + tags.count, days.count)
+        return (items.count, platforms.count + manualTags.count, days.count)
     }
 
     private var gridColumns: [[HeatmapDay]] {
@@ -66,10 +66,10 @@ struct ActivityHeatmapView: View {
         let summary = stats
         let cols = gridColumns
 
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 0) {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 12) {
                 statMetric(value: summary.total, label: "总收藏")
-                statMetric(value: summary.sourcesAndTags, label: "来源/标签")
+                statMetric(value: summary.tags, label: "标签")
                 statMetric(value: summary.activeDays, label: "活跃天数")
             }
 
@@ -87,7 +87,7 @@ struct ActivityHeatmapView: View {
                 HStack {
                     ForEach(monthLabels, id: \.column) { entry in
                         Text(entry.label)
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: 10.5, weight: .regular))
                             .foregroundStyle(.secondary)
                         if entry.column != monthLabels.last?.column {
                             Spacer()
@@ -108,25 +108,17 @@ struct ActivityHeatmapView: View {
                     .padding(.top, 2)
                 }
             }
-            .padding(12)
-            .background(
-                AppPalette.cardSurface,
-                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .stroke(AppPalette.hairline, lineWidth: 0.75)
-            )
         }
     }
 
     private func statMetric(value: Int, label: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 4) {
             Text("\(value)")
-                .font(.title3.weight(.semibold).monospacedDigit())
+                .font(.system(size: 22, weight: .medium, design: .rounded))
+                .monospacedDigit()
                 .foregroundStyle(.primary)
             Text(label)
-                .font(.caption2)
+                .font(.caption)
                 .foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
