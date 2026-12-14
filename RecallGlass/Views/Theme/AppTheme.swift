@@ -16,6 +16,13 @@ enum AppPalette {
             : UIColor(red: 1.0, green: 1.0, blue: 1.0, alpha: 1.0)       // #FFFFFF
     })
 
+    /// Subtle cool-gray lower canvas for the sidebar behind the floating white main stage
+    static let drawerCanvas = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.027, green: 0.027, blue: 0.035, alpha: 1.0) // #070709
+            : UIColor(red: 0.945, green: 0.945, blue: 0.953, alpha: 1.0) // #F1F1F3
+    })
+
     static let cardSurface = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark
             ? UIColor(red: 0.102, green: 0.102, blue: 0.114, alpha: 1.0) // #1A1A1D
@@ -56,7 +63,7 @@ enum AppPalette {
             case ...0:
                 return dark
                     ? UIColor(red: 0.145, green: 0.149, blue: 0.161, alpha: 1.0)
-                    : UIColor(red: 0.945, green: 0.945, blue: 0.953, alpha: 1.0) // #F1F1F3
+                    : UIColor(red: 0.894, green: 0.894, blue: 0.906, alpha: 1.0) // #E4E4E7
             case 1:
                 return dark
                     ? UIColor(red: 0.137, green: 0.239, blue: 0.184, alpha: 1.0)

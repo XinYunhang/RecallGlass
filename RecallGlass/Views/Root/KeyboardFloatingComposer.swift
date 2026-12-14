@@ -19,8 +19,11 @@ struct KeyboardFloatingComposer: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Color.black.opacity(0.32)
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(AppPalette.canvas.opacity(0.32))
                 .ignoresSafeArea()
+                .contentShape(Rectangle())
                 .onTapGesture {
                     dismissComposer()
                 }
@@ -31,8 +34,8 @@ struct KeyboardFloatingComposer: View {
                 composerCard
                     .padding(.horizontal, 12)
                     .padding(.bottom, 10)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            .transition(.move(edge: .bottom).combined(with: .opacity))
         }
         .sheet(isPresented: $showingSessionSheet) {
             PlatformSessionSheet()

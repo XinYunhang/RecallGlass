@@ -13,6 +13,7 @@ struct RootStageView: View {
     @State private var isDrawerOpen = false
     @State private var isComposerOpen = false
     @State private var showingSettings = false
+    @State private var drawerHapticTick = 0
 
     private let drawerWidth: CGFloat = 296
 
@@ -34,20 +35,31 @@ struct RootStageView: View {
             }
 
             mainStageLayer
+                .mask {
+                    RoundedRectangle(cornerRadius: isDrawerOpen ? 44 : 0, style: .continuous)
+                        .ignoresSafeArea()
+                }
+                .background {
+                    RoundedRectangle(cornerRadius: isDrawerOpen ? 44 : 0, style: .continuous)
+                        .fill(AppPalette.canvas)
+                        .ignoresSafeArea()
+                        .shadow(
+                            color: .black.opacity(isDrawerOpen ? 0.14 : 0),
+                            radius: isDrawerOpen ? 24 : 0,
+                            x: -8,
+                            y: 0
+                        )
+                }
                 .offset(x: isDrawerOpen ? drawerWidth : 0)
-                .shadow(
-                    color: .black.opacity(isDrawerOpen ? 0.14 : 0),
-                    radius: isDrawerOpen ? 18 : 0,
-                    x: -6,
-                    y: 0
-                )
 
             if isComposerOpen {
                 KeyboardFloatingComposer(onDismiss: closeComposer)
+                    .transition(.opacity)
                     .zIndex(20)
             }
         }
-        .background(AppPalette.canvas.ignoresSafeArea())
+        .background(AppPalette.drawerCanvas.ignoresSafeArea())
+        .sensoryFeedback(.impact(flexibility: .soft, intensity: 0.7), trigger: drawerHapticTick)
         .sheet(isPresented: $showingSettings) {
             SettingsSheet(items: items)
         }
@@ -83,7 +95,7 @@ struct RootStageView: View {
             }
 
             if isDrawerOpen {
-                Color.black.opacity(0.18)
+                Color.clear
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture(perform: closeDrawer)
@@ -149,25 +161,29 @@ struct RootStageView: View {
     }
 
     private func openDrawer() {
+        guard !isDrawerOpen else { return }
+        drawerHapticTick += 1
         withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
             isDrawerOpen = true
         }
     }
 
     private func closeDrawer() {
+        guard isDrawerOpen else { return }
+        drawerHapticTick += 1
         withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
             isDrawerOpen = false
         }
     }
 
     private func openComposer() {
-        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+        withAnimation(.spring(response: 0.30, dampingFraction: 0.88)) {
             isComposerOpen = true
         }
     }
 
     private func closeComposer() {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.90)) {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.90)) {
             isComposerOpen = false
         }
     }

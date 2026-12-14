@@ -66,7 +66,7 @@ struct SidebarDrawerView: View {
             }
         }
         .frame(maxHeight: .infinity)
-        .background(AppPalette.canvas.ignoresSafeArea())
+        .background(AppPalette.drawerCanvas.ignoresSafeArea())
         .gesture(
             DragGesture(minimumDistance: 24)
                 .onEnded { value in
