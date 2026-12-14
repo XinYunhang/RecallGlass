@@ -32,7 +32,8 @@ struct RecallGlassApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootTabView()
+            RootStageView()
+                .tint(AppPalette.inkAccent)
                 .onOpenURL { url in
                     if url.scheme?.lowercased() == AppGroupConfig.urlScheme {
                         NotificationCenter.default.post(name: .recallProcessPendingQueue, object: nil)

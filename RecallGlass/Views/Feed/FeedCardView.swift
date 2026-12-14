@@ -3,6 +3,8 @@ import SwiftUI
 struct FeedCardView: View {
     let item: CollectedItem
 
+    @Environment(\.colorScheme) private var colorScheme
+
     private var hasCover: Bool {
         (item.coverLocalPath?.isEmpty == false) || (item.coverRemoteURL?.isEmpty == false)
     }
@@ -17,7 +19,22 @@ struct FeedCardView: View {
         item.mediaItems.first(where: { $0.kind == .video })?.duration
     }
 
+    /// Prevents ultrawide banners (e.g. GitHub OG social previews) from cropping edge text.
+    private var usesFitForWideBanner: Bool {
+        if item.platform == .github { return true }
+        return item.coverAspectRatio >= 1.55
+    }
+
+    private var displayAspectRatio: CGFloat {
+        if item.platform == .github && item.coverWidth == 3 && item.coverHeight == 4 {
+            return 1.85
+        }
+        return item.coverAspectRatio
+    }
+
     var body: some View {
+        let outerShape = RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous)
+
         VStack(alignment: .leading, spacing: 8) {
             if hasCover {
                 coverView
@@ -44,25 +61,39 @@ struct FeedCardView: View {
             .padding(.top, hasCover ? 0 : 6)
         }
         .padding(AppMetrics.cardPadding)
-        .background(
-            AppPalette.cardSurface,
-            in: RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous)
+        .background(AppPalette.cardSurface, in: outerShape)
+        .overlay(
+            outerShape
+                .inset(by: 0.5)
+                .stroke(AppPalette.innerHighlight, lineWidth: 0.5)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous)
-                .stroke(AppPalette.hairline, lineWidth: 1)
+            outerShape
+                .stroke(AppPalette.hairline, lineWidth: 0.75)
         )
-        .contentShape(RoundedRectangle(cornerRadius: AppMetrics.cardOuterRadius, style: .continuous))
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.22 : 0.035),
+            radius: 2,
+            y: 1
+        )
+        .shadow(
+            color: Color.black.opacity(colorScheme == .dark ? 0.28 : 0.055),
+            radius: 10,
+            y: 4
+        )
+        .contentShape(outerShape)
     }
 
     private var coverView: some View {
-        Color.clear
-            .aspectRatio(item.coverAspectRatio, contentMode: .fit)
+        let innerShape = RoundedRectangle(cornerRadius: AppMetrics.cardInnerRadius, style: .continuous)
+        return Color.clear
+            .aspectRatio(displayAspectRatio, contentMode: .fit)
+            .background(AppPalette.subtleSurface)
             .overlay {
                 CachedLocalImage(
                     localPath: item.coverLocalPath,
                     remoteURL: item.coverRemoteURL,
-                    contentMode: .fill,
+                    contentMode: usesFitForWideBanner ? .fit : .fill,
                     maxPixelSize: 640
                 )
                 .allowsHitTesting(false)
@@ -78,7 +109,7 @@ struct FeedCardView: View {
                         .padding(8)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: AppMetrics.cardInnerRadius, style: .continuous))
+            .clipShape(innerShape)
             .contentShape(Rectangle())
     }
 
@@ -130,14 +161,15 @@ struct FeedCardView: View {
     static func estimatedHeight(for item: CollectedItem) -> CGFloat {
         let hasCover = (item.coverLocalPath?.isEmpty == false) || (item.coverRemoteURL?.isEmpty == false)
         guard hasCover else { return 114 }
-        return (172.0 / item.coverAspectRatio) + 74.0
+        let ratio = (item.platform == .github && item.coverWidth == 3 && item.coverHeight == 4)
+            ? 1.85
+            : item.coverAspectRatio
+        return (172.0 / ratio) + 74.0
     }
 
     private static func formatDuration(_ seconds: Double) -> String {
         let total = max(Int(seconds.rounded()), 1)
-        let mins = total / 60
-        let secs = total % 60
-        return String(format: "%d:%02d", mins, secs)
+        return String(format: "%d:%02d", total / 60, total % 60)
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
