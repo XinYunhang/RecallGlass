@@ -180,6 +180,10 @@ struct FeedCardView: View {
     }()
 
     private static func shortDateLabel(for date: Date) -> String {
-        relativeFormatter.localizedString(for: date, relativeTo: Date())
+        let delta = Date().timeIntervalSince(date)
+        if delta < 60 {
+            return "刚刚"
+        }
+        return relativeFormatter.localizedString(for: date, relativeTo: Date())
     }
 }

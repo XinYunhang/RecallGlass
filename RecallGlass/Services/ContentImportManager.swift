@@ -87,6 +87,7 @@ final class ContentImportManager {
         modelContext: ModelContext
     ) async {
         do {
+            DebugLogStore.shared.log("开始解析 \(platform.displayName): \(url.absoluteString)", category: "Import")
             let post = try await extractPost(for: url, platform: platform)
             updateTask(id: taskID, progress: 0.42, stageText: "正在归档本地高清媒体与封面...")
 
@@ -100,6 +101,7 @@ final class ContentImportManager {
             modelContext.insert(item)
             try modelContext.save()
             LinkBackupService.shared.appendIfNeeded(item: item)
+            DebugLogStore.shared.log("入库成功 [\(platform.displayName)] 媒体 \(archived.mediaItems.count) 项 · \(post.extractionSource)", category: "Import")
 
             updateTask(id: taskID, progress: 1.0, stageText: "已收入本地收藏", state: .completed)
             try? await Task.sleep(for: .seconds(2))
@@ -107,6 +109,7 @@ final class ContentImportManager {
         } catch {
             let msg = error.localizedDescription
             lastErrorMessage = msg
+            DebugLogStore.shared.log("导入失败 [\(platform.displayName)] \(url.absoluteString) -> \(msg)", category: "Import", level: .error)
             updateTask(id: taskID, progress: 1.0, stageText: msg, state: .failed(msg))
         }
     }

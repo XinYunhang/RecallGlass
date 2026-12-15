@@ -101,6 +101,12 @@ struct SettingsSheet: View {
             } label: {
                 Label("平台网页会话登录", systemImage: "person.badge.key")
             }
+
+            NavigationLink {
+                DiagnosticLogView()
+            } label: {
+                Label("运行诊断日志", systemImage: "doc.text.magnifyingglass")
+            }
         }
     }
 

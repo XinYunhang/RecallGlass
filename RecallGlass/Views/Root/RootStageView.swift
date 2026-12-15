@@ -144,16 +144,10 @@ struct RootStageView: View {
                 .foregroundStyle(AppPalette.inkAccent)
                 .padding(.horizontal, 22)
                 .padding(.vertical, 13)
-                .background(AppPalette.cardSurface.opacity(0.01), in: Capsule())
-                .glassEffect(.regular.interactive(), in: Capsule())
-                .overlay(
-                    Capsule()
-                        .stroke(AppPalette.hairline, lineWidth: 0.75)
-                )
-                .shadow(color: .black.opacity(0.10), radius: 14, y: 6)
                 .contentShape(Capsule())
+                .glassEffect(.regular.interactive(), in: Capsule())
             }
-            .buttonStyle(CardPressButtonStyle())
+            .buttonStyle(.plain)
             .contentShape(Capsule())
             .accessibilityLabel("新建收藏")
             .padding(.bottom, 16)
